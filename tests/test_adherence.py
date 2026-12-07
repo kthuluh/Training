@@ -59,7 +59,10 @@ class AdherenceTests(unittest.TestCase):
 
     def test_periodo_sin_plan(self):
         self.assertIn('no había', db.assess_adherence(date(2026, 8, 1), [])['yesterday'])
-        self.assertIn('no había', db.assess_adherence(date(2027, 1, 26), [])['yesterday'])
+        # El plan ya no termina en la Mitja: ahora sigue hasta la maratón de
+        # abril, así que el 26 de enero hay sesión (semana 21 de 33).
+        self.assertEqual(db.get_today_plan(date(2027, 1, 26))['week_num'], 21)
+        self.assertIn('no había', db.assess_adherence(date(2027, 5, 20), [])['yesterday'])
 
     def test_strava_tast_no_etiquetado_en_historial(self):
         d = date(2026, 11, 4)
@@ -171,7 +174,7 @@ class FullDayAdherenceTests(unittest.TestCase):
         self.assertIn('no confirma por sí sola', result['yesterday'])
 
     def test_actividad_fuera_del_plan_sigue_visible(self):
-        today = date(2027, 1, 26)
+        today = date(2027, 5, 20)   # después de la maratón: fuera del plan
         acts = stats.normalize([raw_activity(today - timedelta(days=1), 5, 32, name='Correr')])
         result = db.assess_adherence(today, acts)
         self.assertIn('no había', result['yesterday'])

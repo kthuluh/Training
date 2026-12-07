@@ -233,9 +233,9 @@ class TestMarkers(unittest.TestCase):
     HTML_MARKERS = [
         "UPDATED_DATE", "FOOTER_INFO", "HERO_RHR", "HERO_RATIO", "RHR_CARD", "RHR_CARD_SUB",
         "HRV_CARD", "HRV_CARD_SUB", "SLEEP_14D_AVG", "SLEEP_14D_SUB", "STEPS_CARD", "STEPS_CARD_SUB",
-        "LOAD_CAPTION", "PLAN_STATUS", "ENTRENO_PB", "ENTRENO_LAST4W", "ENTRENO_VOL_NOTE",
+        "LOAD_CAPTION", "PLAN_STATUS", "MARATHON_GOAL", "ENTRENO_PB", "ENTRENO_LAST4W", "ENTRENO_VOL_NOTE",
         "ZONES_META", "ZONES_ROWS", "ENTRENO_STRENGTH_NOTE", "DIETA_ACTIVITY", "DIETA_CONTEXT", "DIETA_MENU",
-        "HABIT_01_BODY", "HABIT_02_BODY", "HABIT_03_BODY", "HABIT_05_BODY",
+        "HABIT_01_BODY", "HABIT_02_BODY", "HABIT_03_BODY", "HABIT_05_BODY", "HABIT_05B_BODY",
         "SLEEP_TITLE", "SLEEP_CARDS", "SLEEP_VERDICT", "SLEEP_NOTES", "HIST_COVERAGE_NOTE",
         "TREND_VOL_CARD", "TREND_RHR_CARD", "TREND_SLEEP_CARD", "TREND_VERDICT", "RACES",
         "MONTHLY_VOL_YEAR", "MONTHLY_RHR_YEAR", "MONTHLY_RANGE_TITLE", "MONTHLY_CARDS",
@@ -299,7 +299,13 @@ class TestConDatos(unittest.TestCase):
         self.assertNotIn("<span>Carrera</span>", marked(self.html, "WEEKLY_CARDS"))
         self.assertIn("<span>Volumen</span>", marked(self.html, "CURRENT_WEEK"))
         # Estado del plan: 18 sep 2026 = semana 2 (arrancó el 7 sep)
-        self.assertIn("semana 2 de 20", marked(self.html, "PLAN_STATUS"))
+        self.assertIn("semana 2 de 33", marked(self.html, "PLAN_STATUS"))
+        # Objetivo de maratón: con la marca del fixture (21K de 1:57) la
+        # estimación Riegel (~3:59) no da para 3:30, así que sale "Exigente".
+        objetivo = marked(self.html, "MARATHON_GOAL")
+        self.assertIn("3:30", objetivo)
+        self.assertIn("Exigente", objetivo)
+        self.assertIn("Riegel", objetivo)
 
     def test_dieta(self):
         contexto = marked(self.html, "DIETA_CONTEXT")
@@ -313,6 +319,8 @@ class TestConDatos(unittest.TestCase):
         self.assertIn("noches más cortas", marked(self.html, "HABIT_02_BODY"))
         self.assertIn("techo de Z2", marked(self.html, "HABIT_03_BODY"))
         self.assertIn("semana", marked(self.html, "HABIT_05_BODY"))
+        # Volumen frente al que pide el bloque de maratón (TODAY = semana 2: aún 10K)
+        self.assertIn("km/sem", marked(self.html, "HABIT_05B_BODY"))
 
     def test_historial(self):
         # Carreras del año: las 4 del fixture, con su tiempo
@@ -844,7 +852,8 @@ class TestConstantesCompartidas(unittest.TestCase):
         return m.group(1).strip().split("#")[0].strip()
 
     def test_plan_y_zonas(self):
-        for name in ("PLAN_START", "HR_REST", "HR_MAX", "SLEEP_TARGET_HOURS"):
+        for name in ("PLAN_START", "HR_REST", "HR_MAX", "SLEEP_TARGET_HOURS",
+                     "GOAL_MARATHON", "GOAL_MARATHON_TIME", "GOAL_MARATHON_PACE"):
             with self.subTest(name=name):
                 self.assertEqual(self._const("scripts/daily_brief.py", name),
                                  self._const("scripts/update_dashboard.py", name))
