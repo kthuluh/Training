@@ -2,7 +2,7 @@
 
 Envía cada mañana, desde GitHub Actions (en la nube, no necesita tu compu
 encendida), un correo con: resumen de ayer (Strava), el entrenamiento de
-hoy según tu plan de 10K/21K, y la dieta del día. Y actualiza el dashboard.
+hoy según tu plan de 10K/21K/maratón, y la dieta del día. Y actualiza el dashboard.
 
 **Dos fuentes de datos:**
 
@@ -319,9 +319,34 @@ el log de Actions te dice exactamente en qué paso.
 
 Todo el plan de entrenamiento (semana por semana) y la dieta están en
 `scripts/daily_brief.py`, en las listas `WEEKS` y `DIET` al principio del
-archivo. Las excepciones por fecha (incluido el 21K) están en `get_today_plan`;
-la tabla de entrenamiento del dashboard se edita también en
-`dashboard/dashboard-kthuluh.html`. El 21K de la Mitja de Granollers está previsto para el 24 de enero de 2027.
+archivo. Las carreras y las excepciones por fecha están en `RACES` y en
+`get_today_plan`; la tabla de entrenamiento del dashboard se edita también en
+`dashboard/dashboard-kthuluh.html`.
+
+**Calendario (33 semanas, del 7 sep 2026 al 25 abr 2027):**
+
+| Semanas | Bloque | Objetivo |
+|---|---|---|
+| 1–8 | 10K | <45:00 |
+| 9–20 | 21K | Mitja de Granollers, 24 ene 2027, 1:40:00 |
+| 21–33 | Maratón | **Maratón, 25 abr 2027, 3:30:00 (4:58/km)** |
+
+El bloque de maratón se reparte en desarrollo (21–25), pico (26–30, ~51–63
+km/sem con la tirada de 30–32 km en la semana 30) y afinado (31–33), con
+descargas en las semanas 21 (tras la Mitja), 25 y 28. La progresión está
+testeada: ninguna semana supera en más de un 20 % el máximo de las cuatro
+anteriores. Las semanas 34–35 son de recuperación
+postmaratón (pauta de dieta `postmaraton`). Las carreras usan la pauta de
+tirada larga; el día de la maratón tiene la suya (`maraton`), igual que el día
+antes, que es descanso absoluto.
+
+**¿Es factible 3:30?** `scripts/marathon_goal.py` lo estima con Riegel (1,06)
+sobre tu mejor 21K (o 10K) de los últimos 12 meses y lo pinta igual en el
+correo (bloque de objetivo) y en el dashboard (`MARATHON_GOAL` + una
+recomendación). Tres estados: *Factible* (≤3:26 equivalente), *Justo*
+(≤3:35) y *Exigente* (>3:35, con 3:40–3:45 como plan B). En ningún caso cambia
+el plan: es una orientación, no un veredicto, y la revisión de verdad es la
+Mitja de enero.
 
 Ahí arriba también están `HR_REST`/`HR_MAX` (zonas Karvonen) y
 `HR_REST_FROM_COROS`: si lo pones en `True`, las zonas del correo se recalculan
@@ -338,9 +363,10 @@ Ahora se actualizan **todas las pestañas**, no solo la de Resumen general:
 | Encabezado / pie | `UPDATED_DATE`, `FOOTER_INFO` | Strava + Coros | fecha y cobertura real de los datos |
 | Resumen general | `HERO_RHR`, `HERO_RATIO`, `RHR_CARD`, `RHR_CARD_SUB`, `HRV_CARD`, `HRV_CARD_SUB`, `STEPS_CARD`, `STEPS_CARD_SUB`, `SLEEP_14D_AVG`, `SLEEP_14D_SUB`, `LOAD_CAPTION`, `RHR30_LABELS`, `RHR30_DATA`, `LOAD14_LABELS`, `LOAD14_SHORT`, `LOAD14_LONG` | Coros | tarjetas del hero y de "Estado actual", gráficos de FC reposo (30 d) y carga (14 d) |
 | Entrenamiento | `PLAN_STATUS` | — | en qué semana de las 20 estás |
+| Entrenamiento | `MARATHON_GOAL` | Strava + plan | objetivo 3:30 y viabilidad con tu mejor marca |
 | Entrenamiento | `ENTRENO_PB`, `ENTRENO_LAST4W`, `ENTRENO_VOL_NOTE`, `ENTRENO_STRENGTH_NOTE`, `CHARTVOL_LABELS`, `CHARTVOL_RUN`, `CHARTVOL_WALK`, `ZONES_META`, `ZONES_ROWS` | Strava | mejores marcas 10K/21K de los últimos 12 meses, resumen de las últimas 4 semanas, gráfico de volumen (8 semanas, carrera + caminatas apiladas), tabla de zonas Karvonen y aviso de fuerza |
 | Dieta | `DIETA_ACTIVITY`, `DIETA_CONTEXT`, `DIETA_MENU` | Plan + Coros + Strava | contexto semanal y dos menús orientativos para la sesión prevista hoy |
-| Hábitos | `HABIT_01_BODY`, `HABIT_02_BODY`, `HABIT_03_BODY`, `HABIT_05_BODY` | Strava + Coros | última sesión de fuerza, noches más cortas, salidas que se pasan del techo de Z2 y rampa de volumen |
+| Hábitos | `HABIT_01_BODY`, `HABIT_02_BODY`, `HABIT_03_BODY`, `HABIT_05_BODY`, `HABIT_05B_BODY` | Strava + Coros | última sesión de fuerza, noches más cortas, salidas que se pasan del techo de Z2 y rampa de volumen |
 | Hábitos | `SLEEP_TITLE`, `SLEEP_CARDS`, `SLEEP_VERDICT`, `SLEEP_NOTES`, `SLEEP30_LABELS`, `SLEEP30_DATA`, `SLEEP30_TARGET` | Coros | bloque *Análisis del sueño* al final de la pestaña: 4 tarjetas (media, noches en objetivo, deuda y tendencia 7 vs 7), gráfico de las últimas 30 noches contra el objetivo, veredicto y notas con lo que Coros no da |
 | Historial | `TREND_VOL_CARD`, `TREND_RHR_CARD`, `TREND_SLEEP_CARD`, `TREND_VERDICT` | Strava + Coros | las 4 últimas semanas completas frente a las 4 anteriores |
 | Historial | `RACES` | Strava | carreras marcadas como Race y salidas identificadas por nombre (Tast o Cursa) |
@@ -364,7 +390,7 @@ En los gráficos salen **apilados**: la barra entera es el volumen de la semana 
 el tramo más claro es lo que caminaste, así se ve de un vistazo cuánto es correr.
 Lo que registra kilómetros pero no es andar (`Ride`, `Swim`, `Rowing`,
 `Elliptical`…) queda **fuera** a propósito: no es carga de carrera y mezclarlo
-inflaría el volumen del plan de 10K/21K.
+inflaría el volumen del plan de maratón.
 
 Si quieres cambiarlo, todo vive en una línea: `FOOT_TYPES` (y `RUN_TYPES` /
 `WALK_TYPES`) en `scripts/dashboard_stats.py`. Añade ahí `"ride"` y la bici
@@ -398,7 +424,7 @@ Tres reglas que sigue el script (y que valen para todas las pestañas):
   EvoLab sigue declarando `"sleep_phases": false` porque por ahí no salen.
 * El **objetivo** de sueño (7,5 h por defecto): es tuyo, no un dato que se
   descargue. Se cambia con `SLEEP_TARGET_HOURS` sin tocar el código.
-* Las tablas del plan (bloques 10K/21K) y las 3 recomendaciones fijas.
+* Las tablas del plan (bloques 10K/21K/maratón) y las recomendaciones fijas.
 
 ### 7.2 Probarlo a mano
 
@@ -497,6 +523,8 @@ scripts/get_coros_mcp_token.py  una vez: client_id + refresh token del MCP
 scripts/coros_data.py      lector compartido del JSON (tolerante a fallos)
 scripts/dashboard_stats.py cálculos puros del dashboard (semanal, mensual,
                            tendencias, carreras, zonas Karvonen…) — testeable
+scripts/marathon_goal.py   viabilidad del objetivo 3:30 (Riegel), compartido
+                           por el correo y el dashboard
 scripts/daily_brief.py     plan + dieta + Strava + Coros → correo
 scripts/update_dashboard.py  reescribe los bloques AUTO: del HTML (todas las pestañas)
 dashboard/dashboard-kthuluh.html  tu panel (GitHub Pages)

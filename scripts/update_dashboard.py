@@ -5,14 +5,15 @@ derivar de datos reales. **Todas las pestañas**, no solo la de Resumen general:
   De Strava (`scripts/update_dashboard.py`):
     - Fecha del encabezado y pie con la cobertura real de datos
     - Resumen: nada propio (sus datos vienen de Coros)
-    - Entrenamiento: mejores marcas 10K/21K, últimas 4 semanas, gráfico de
-      volumen, tabla de zonas Karvonen y estado del plan (semana en curso)
+    - Entrenamiento: estado del plan (semana de 33), objetivo de maratón y
+      viabilidad (3:30), mejores marcas 10K/21K, últimas 4 semanas, gráfico de
+      volumen, tabla de zonas Karvonen y aviso de fuerza
     - Dieta: contexto real de la semana (km, sesiones, pasos, ratio de carga)
     - Hábitos: fuerza, sueño/pasos, FC en Z2 y rampa de volumen
     - Historial: tendencia 4+4 semanas, carreras del año, barras y FC reposo
       mensuales, tarjetas mensuales, 12 semanas de detalle y semana en curso
     - Recomendaciones: avisos generados a partir de los datos (volumen, carga,
-      recuperación, fuerza, sueño)
+      recuperación, fuerza, sueño, viabilidad del 3:30 y tirada larga de 30 km)
 
   De Coros (opcional, si existe coros_data.json — ver README paso 4):
     - Tarjetas "Estado actual": FC reposo 14 días, HRV base, pasos
@@ -67,6 +68,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # para importar los m�
 
 import coros_data
 import dashboard_stats as stats
+import marathon_goal
 
 # Env DASHBOARD_PATH permite probar contra una copia sin tocar el real.
 DASHBOARD_PATH = Path(os.environ.get("DASHBOARD_PATH") or Path(__file__).resolve().parent.parent / "dashboard" / "dashboard-kthuluh.html")
@@ -79,6 +81,9 @@ STRAVA_HISTORY_DAYS = 365 # ventana de actividades que se descarga
 # Espejo de las constantes de scripts/daily_brief.py (el plan y las zonas tienen
 # que decir lo mismo en el correo y en el dashboard). Hay un test que lo compara.
 PLAN_START = date(2026, 9, 7)  # lunes = semana 1 del bloque 10K
+GOAL_MARATHON = date(2027, 4, 25)   # domingo, semana 33 del plan
+GOAL_MARATHON_TIME = "3:30:00"
+GOAL_MARATHON_PACE = "4:58/km"
 HR_REST = 50
 HR_MAX = 182
 # Objetivo de sueño del bloque de Hábitos (y de la línea del correo). Se puede
@@ -364,13 +369,32 @@ def coros_bits_line(coros):
     return ", ".join(bits)
 
 
+PLAN_WEEKS = 33           # 8 de 10K + 12 de 21K + 13 de maratón
+MARATHON_BUILD_START_WEEK = 21
+
+
+def bloque_for_week(week):
+    """Bloque y fase de una semana del plan (1-33)."""
+    if week is None:
+        return None, None
+    if week <= 8:
+        return "10K", "10K"
+    if week <= 20:
+        return "21K", "21K"
+    if week <= 25:
+        return "Maratón", "Desarrollo maratón"
+    if week <= 30:
+        return "Maratón", "Pico maratón"
+    return "Maratón", "Afinado maratón"
+
+
 def plan_progress(today):
     """(nº de semana del plan, bloque) o (None, None) si aún no ha empezado."""
     days_in = (today - PLAN_START).days
     if days_in < 0:
         return None, None
     week = days_in // 7 + 1
-    return week, ("10K" if week <= 8 else "21K")
+    return week, bloque_for_week(week)[0]
 
 
 def hr_rest_for_zones(coros):
@@ -605,15 +629,40 @@ def apply_entreno(html, acts, coros, today, notes):
     # 0) Estado del plan
     week, bloque = plan_progress(today)
     if has_marker(html, "PLAN_STATUS"):
+        left = (GOAL_MARATHON - today).days
         if week is None:
             txt = f"<b>Plan:</b> arranca el {PLAN_START.day} de {MESES_LARGO[PLAN_START.month-1]} de {PLAN_START.year} (semana 1 del bloque 10K)."
-        elif week <= 20:
+        elif week <= PLAN_WEEKS:
+            fase = bloque_for_week(week)[1]
+            cuenta = (f" Faltan {left} días para la maratón del "
+                      f"{GOAL_MARATHON.day} de {MESES_LARGO[GOAL_MARATHON.month-1]} ({GOAL_MARATHON_TIME}, {GOAL_MARATHON_PACE})."
+                      if left >= 0 else " La maratón ya se corrió.")
             txt = (f"<b>Plan:</b> hoy {DIAS[today.weekday()]} {today.day} de {MESES_LARGO[today.month-1]} de {today.year} — "
-                   f"vas por la <b>semana {week} de 20</b> (bloque {bloque}). Arrancó el "
-                   f"{PLAN_START.day} de {MESES_LARGO[PLAN_START.month-1]} de {PLAN_START.year}.")
+                   f"vas por la <b>semana {week} de {PLAN_WEEKS}</b> ({fase}). Arrancó el "
+                   f"{PLAN_START.day} de {MESES_LARGO[PLAN_START.month-1]} de {PLAN_START.year}.{cuenta}")
         else:
-            txt = f"<b>Plan:</b> las 20 semanas del plan ya terminaron (arrancó el {PLAN_START.day} de {MESES_LARGO[PLAN_START.month-1]} de {PLAN_START.year})."
-        html = set_html(html, "PLAN_STATUS", txt, notes, f"plan: semana {week} de 20")
+            txt = (f"<b>Plan:</b> las {PLAN_WEEKS} semanas del plan ya terminaron (arrancó el "
+                   f"{PLAN_START.day} de {MESES_LARGO[PLAN_START.month-1]} de {PLAN_START.year}); toca recuperar de la maratón.")
+        html = set_html(html, "PLAN_STATUS", txt, notes, f"plan: semana {week} de {PLAN_WEEKS}")
+
+    # 0b) Objetivo y viabilidad de la maratón (mismo cálculo que el correo)
+    if has_marker(html, "MARATHON_GOAL"):
+        pb10 = stats.best_effort(acts, 10.0) if acts else None
+        pb21 = stats.best_effort(acts, 21.1) if acts else None
+        verdict = marathon_goal.assess(today,
+                                       best_10k_s=pb10["time_s"] if pb10 else None,
+                                       best_half_s=pb21["time_s"] if pb21 else None,
+                                       race_date=GOAL_MARATHON)
+        marca = ""
+        if verdict.get("estimated_s"):
+            marca = (f" Marca de referencia: mejor {verdict['base']} → maratón equivalente "
+                     f"~{marathon_goal.fmt_hms(verdict['estimated_s'])}.")
+        txt = (f"<b>Objetivo y viabilidad:</b> maratón del "
+               f"{GOAL_MARATHON.day} de {MESES_LARGO[GOAL_MARATHON.month-1]} de {GOAL_MARATHON.year} "
+               f"en <b>{GOAL_MARATHON_TIME}</b> ({GOAL_MARATHON_PACE}). "
+               f"<b>{verdict['label']}.</b> {verdict['detail']}{marca}")
+        html = set_html(html, "MARATHON_GOAL", txt, notes,
+                        f"objetivo maratón: {verdict['label']}")
 
     # 1) Mejores marcas 10K / 21K (últimos 12 meses, calculadas de Strava)
     if acts and has_marker(html, "ENTRENO_PB"):
@@ -717,18 +766,20 @@ def apply_entreno(html, acts, coros, today, notes):
 def apply_dieta(html, acts, coros, today, notes):
     if has_marker(html, "DIETA_MENU"):
         from daily_brief import get_today_plan, DIET
-        from meal_plan import menus_for
+        from meal_plan import menus_for, big_long_run
         plan = get_today_plan(today)
         if plan is None:
             menu_html = '<div class="card">El plan todavía no ha empezado; no hay menú diario calculado.</div>'
         else:
             session_type = plan["session_type"]
             targets = DIET[session_type]
-            menu_html = (f'<p class="sub">Hoy: {esc(today.isoformat())} · {esc(session_type)}. '
+            big = session_type == "larga" and big_long_run(plan.get("session_desc"))
+            extra = " · tirada de 26 km o más: hidratos ampliados" if big else ""
+            menu_html = (f'<p class="sub">Hoy: {esc(today.isoformat())} · {esc(session_type)}{esc(extra)}. '
                          f'Referencia del plan: {esc(targets["kcal"])}, proteína {esc(targets["prot"])}, '
                          f'hidratos {esc(targets["carbs"])} y grasa {esc(targets["grasa"])}.</p>'
                          '<div class="grid2">')
-            for i, menu in enumerate(menus_for(today, session_type), 1):
+            for i, menu in enumerate(menus_for(today, session_type, big=big), 1):
                 rows = ''.join(f'<li><b>{esc(name)}:</b> {esc(meal)}</li>' for name, meal in menu['meals'])
                 menu_html += (f'<div class="card"><h3>Opción {i} · día completo</h3><ul>{rows}</ul>'
                               f'<p class="sub">Estimación: ~{menu["kcal"]} kcal · proteína {menu["protein"]} g · '
@@ -792,7 +843,7 @@ def apply_habitos(html, acts, coros, today, notes):
             recientes = f"{st['n_now']} sesiones" if st["n_now"] else "ninguna"
             txt = (f"Última sesión registrada: {stats.fmt_day(st['last_date'])} (hace {st['days_ago']} días). "
                    f"En los últimos 28 días: {recientes}{prev}. Con el volumen de carrera subiendo, "
-                   f"puede ayudarte a mantener fuerza y tolerancia a la carga de aquí al 21K. 25–30 min: sentadilla, zancada, "
+                   f"puede ayudarte a mantener fuerza y tolerancia a la carga de aquí a la maratón. 25–30 min: sentadilla, zancada, "
                    f"puente de glúteo, plancha/core, gemelo.")
             html = set_html(html, "HABIT_01_BODY", txt, notes, f"hábitos 01: última fuerza {st['last_date']}")
         else:
@@ -851,6 +902,26 @@ def apply_habitos(html, acts, coros, today, notes):
         html = set_html(html, "HABIT_05_BODY", txt, notes, "hábitos 05: rampa de volumen actualizada")
     elif has_marker(html, "HABIT_05_BODY"):
         html = set_html(html, "HABIT_05_BODY", "No hay datos suficientes en las últimas cuatro semanas completas para comparar la progresión de volumen.")
+
+    # 05b · Volumen frente al que pide el bloque de maratón
+    if acts and has_marker(html, "HABIT_05B_BODY"):
+        week, _ = plan_progress(today)
+        mondays = stats.recent_mondays(today, 4)
+        km4 = [stats.weekly_km(acts, m) for m in mondays]
+        media = sum(km4) / len(km4)
+        if week and week >= MARATHON_BUILD_START_WEEK:
+            fase = bloque_for_week(week)[1]
+            objetivo = {"Desarrollo maratón": "36-47 km/sem",
+                        "Pico maratón": "51-63 km/sem",
+                        "Afinado maratón": "28-40 km/sem"}.get(fase, "según la fase")
+            txt = (f"Media de las últimas 4 semanas: <b>{stats.fmt_es(media, 1)} km/sem</b> "
+                   f"(carrera + caminatas) frente a los <b>{objetivo}</b> de la fase de {fase.lower()}. "
+                   f"La maratón se gana en estas semanas: si la media va muy por debajo, recorta el ritmo de las "
+                   f"calidades antes que el kilometraje de los rodajes.")
+        else:
+            txt = (f"Media de las últimas 4 semanas: <b>{stats.fmt_es(media, 1)} km/sem</b>. El bloque de "
+                   f"maratón pide 36-47 km/sem en desarrollo y 51-63 km/sem en el pico (semanas 26-30).")
+        html = set_html(html, "HABIT_05B_BODY", txt, notes, "hábitos 05b: volumen frente al bloque de maratón")
 
     return html
 
@@ -1093,8 +1164,8 @@ def apply_historial(html, acts, coros, today, notes):
             cuando = stats.fmt_day(coros_day) if coros_day else str(coros.get("date", "—"))
             bits.append(f"Coros hasta el {cuando} ({coros_bits_line(coros)})")
         week, bloque = plan_progress(today)
-        plan_txt = (f"Hoy es {DIAS[today.weekday()]} {today.day} de {MESES_LARGO[today.month-1]} y vas por la semana {week} de 20 "
-                    f"del plan ({bloque})." if week and week <= 20 else
+        plan_txt = (f"Hoy es {DIAS[today.weekday()]} {today.day} de {MESES_LARGO[today.month-1]} y vas por la semana {week} de {PLAN_WEEKS} "
+                    f"del plan ({bloque_for_week(week)[1]})." if week and week <= PLAN_WEEKS else
                     f"Hoy es {DIAS[today.weekday()]} {today.day} de {MESES_LARGO[today.month-1]}.")
         txt = (f"<b>Cobertura de datos:</b> {'; '.join(bits) if bits else 'sin datos nuevos'}. "
                f"El detalle semana a semana cubre las últimas {WEEKLY_CARDS} semanas completas. {plan_txt}")
@@ -1472,15 +1543,37 @@ def build_recos(acts, coros, today):
         if st["last_date"] is None:
             items.append((True, "Sin sesiones de fuerza registradas",
                           "No aparece ninguna sesión de WeightTraining en el último año de Strava. Retomar 2x/semana es la "
-                          "palanca más directa para llegar sano al 21K con el volumen que viene."))
+                          "palanca más directa para llegar sano a la maratón con el volumen que viene."))
         elif st["days_ago"] > 21:
             items.append((True, f"Fuerza parada desde el {stats.fmt_day(st['last_date'])}",
                           f"Última sesión hace {st['days_ago']} días. Retomarla 2x/semana es la palanca más directa para llegar "
-                          f"sano al 21K con el volumen que viene."))
+                          f"sano a la maratón con el volumen que viene."))
         else:
             items.append((False, "Fuerza en marcha",
                           f"{st['n_now']} sesiones en los últimos 28 días (última el {stats.fmt_day(st['last_date'])}). "
                           f"Mantén el ritmo de 2x/semana."))
+
+    # Objetivo de maratón: viabilidad con la marca real de Strava, y aviso si
+    # el pico de volumen no ha llegado a la tirada de 30 km.
+    pb10 = stats.best_effort(acts, 10.0) if acts else None
+    pb21 = stats.best_effort(acts, 21.1) if acts else None
+    verdict = marathon_goal.assess(today,
+                                   best_10k_s=pb10["time_s"] if pb10 else None,
+                                   best_half_s=pb21["time_s"] if pb21 else None,
+                                   race_date=GOAL_MARATHON)
+    if verdict["state"] != "pasado":
+        items.append((verdict["state"] in ("justo", "no_factible"),
+                      f"Objetivo maratón 3:30 — {verdict['label']}", verdict["detail"]))
+    if acts:
+        in_mara = [a for a in stats.runs(acts)
+                   if date(2027, 1, 25) <= a["date"] <= GOAL_MARATHON]
+        longest = max((a["km"] for a in in_mara), default=None)
+        ok = marathon_goal.long_run_verdict(longest, GOAL_MARATHON, today)
+        if ok is False:
+            items.append((True, "Tirada larga corta para el bloque de maratón",
+                          f"A menos de 6 semanas de la maratón tu tirada más larga del bloque es "
+                          f"{stats.fmt_es(longest, 1)} km. Con 4 días/semana el pico previsto es de 30–32 km; "
+                          f"si no llegas, el objetivo B (3:40–3:45) es más seguro que forzar 3:30."))
 
     # Recomendaciones fijas (no dependen de datos automáticos)
     items.append((False, "Peso de referencia: 73 kg",
