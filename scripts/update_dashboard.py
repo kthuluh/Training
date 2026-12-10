@@ -69,6 +69,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # para importar los m�
 import coros_data
 import dashboard_stats as stats
 import marathon_goal
+import training_plan
 
 # Env DASHBOARD_PATH permite probar contra una copia sin tocar el real.
 DASHBOARD_PATH = Path(os.environ.get("DASHBOARD_PATH") or Path(__file__).resolve().parent.parent / "dashboard" / "dashboard-kthuluh.html")
@@ -80,10 +81,12 @@ STRAVA_HISTORY_DAYS = 365 # ventana de actividades que se descarga
 
 # Espejo de las constantes de scripts/daily_brief.py (el plan y las zonas tienen
 # que decir lo mismo en el correo y en el dashboard). Hay un test que lo compara.
-PLAN_START = date(2026, 9, 7)  # lunes = semana 1 del bloque 10K
-GOAL_MARATHON = date(2027, 4, 25)   # domingo, semana 33 del plan
-GOAL_MARATHON_TIME = "3:30:00"
-GOAL_MARATHON_PACE = "4:58/km"
+# Todo el plan vive en training_plan.py: aquí solo se importa para que el correo
+# y el dashboard no puedan decir cosas distintas.
+from training_plan import (  # noqa: E402  (tras insertar scripts/ en sys.path)
+    PLAN_START, PLAN_WEEKS, GOAL_MARATHON, GOAL_MARATHON_TIME, GOAL_MARATHON_PACE,
+    GOAL_MARATHON_TIME_B, RACES, WEEKS, WEEKS_HISTORICO, all_weeks as _all_weeks,
+)
 HR_REST = 50
 HR_MAX = 182
 # Objetivo de sueño del bloque de Hábitos (y de la línea del correo). Se puede
@@ -369,23 +372,14 @@ def coros_bits_line(coros):
     return ", ".join(bits)
 
 
-PLAN_WEEKS = 33           # 8 de 10K + 12 de 21K + 13 de maratón
 MARATHON_BUILD_START_WEEK = 21
 
 
 def bloque_for_week(week):
-    """Bloque y fase de una semana del plan (1-33)."""
+    """Bloque y fase de una semana del plan (1-33 y 34-35)."""
     if week is None:
         return None, None
-    if week <= 8:
-        return "10K", "10K"
-    if week <= 20:
-        return "21K", "21K"
-    if week <= 25:
-        return "Maratón", "Desarrollo maratón"
-    if week <= 30:
-        return "Maratón", "Pico maratón"
-    return "Maratón", "Afinado maratón"
+    return training_plan.bloque_for_week(week)
 
 
 def plan_progress(today):
@@ -743,17 +737,20 @@ def apply_entreno(html, acts, coros, today, notes):
     if st and has_marker(html, "ENTRENO_STRENGTH_NOTE"):
         if st["last_date"] is None:
             txt = ("No hay ninguna sesión de fuerza registrada en Strava en los últimos 12 meses. "
-                   "Con el volumen subiendo, 2 sesiones cortas de 25–30 min/semana (sentadilla, zancada, "
-                   "puente de glúteo, core) bajan bastante el riesgo de lesión — mira la pestaña de Hábitos.")
+                   "El plan detallado incluye dos sesiones en casa (martes y viernes, 35–45 min con "
+                   "mancuernas y bandas): no son un extra, son la parte que protege las piernas cuando "
+                   "sube el volumen. El detalle de cada sesión sale en el correo del día — mira también "
+                   "la pestaña de Hábitos.")
         elif st["days_ago"] > 21:
             recientes = f"{st['n_now']} sesiones" if st["n_now"] else "ninguna"
             txt = (f"Tu última sesión de fuerza fue el {stats.fmt_day(st['last_date'])} "
                    f"(hace {st['days_ago']} días) y en los últimos 28 días: {recientes}. "
-                   f"Con el volumen subiendo, 2 sesiones cortas de 25–30 min/semana (sentadilla, zancada, "
-                   f"puente de glúteo, core) bajan bastante el riesgo de lesión — mira la pestaña de Hábitos.")
+                   f"El plan pide dos sesiones en casa (martes y viernes, 35–45 min): con el volumen "
+                   f"subiendo son la palanca más barata contra las lesiones — mira la pestaña de Hábitos.")
         else:
             txt = (f"Fuerza en marcha: {st['n_now']} sesiones en los últimos 28 días "
-                   f"(última el {stats.fmt_day(st['last_date'])}). Mantén las 2 sesiones cortas de 25–30 min/semana.")
+                   f"(última el {stats.fmt_day(st['last_date'])}). Mantén las dos del plan "
+                   f"(martes y viernes) y baja el peso en las semanas de descarga.")
         html = set_html(html, "ENTRENO_STRENGTH_NOTE", txt, notes, "nota de fuerza: actualizada")
 
     return html
@@ -765,31 +762,35 @@ def apply_entreno(html, acts, coros, today, notes):
 
 def apply_dieta(html, acts, coros, today, notes):
     if has_marker(html, "DIETA_MENU"):
-        from daily_brief import get_today_plan, DIET
-        from meal_plan import menus_for, big_long_run
-        plan = get_today_plan(today)
-        if plan is None:
-            menu_html = '<div class="card">El plan todavía no ha empezado; no hay menú diario calculado.</div>'
+        from daily_brief import diet_for, DIET, RACES
+        from meal_plan import tomorrow_diet
+        info = tomorrow_diet(today, diet_for, race_dates=tuple(RACES))
+        if not info or not info.get("date"):
+            menu_html = '<div class="card">El plan todavía no ha empezado; no hay menú calculado.</div>'
+        elif info["kind"] == "libre":
+            pautas = ''.join(f'<li>{esc(p)}</li>' for p in info.get("pautas", []))
+            menu_html = (f'<p class="sub">Mañana, {esc(info["date"].strftime("%A %d/%m"))}: '
+                         f'<b>dieta libre</b> (sábado o domingo). No hay menú cerrado; solo pautas.</p>'
+                         f'<div class="card"><h3>Fin de semana: come normal, sin pesar nada</h3>'
+                         f'<ul>{pautas}</ul></div>')
         else:
-            session_type = plan["session_type"]
-            targets = DIET[session_type]
-            big = session_type == "larga" and big_long_run(plan.get("session_desc"))
-            extra = " · tirada de 26 km o más: hidratos ampliados" if big else ""
-            menu_html = (f'<p class="sub">Hoy: {esc(today.isoformat())} · {esc(session_type)}{esc(extra)}. '
-                         f'Referencia del plan: {esc(targets["kcal"])}, proteína {esc(targets["prot"])}, '
-                         f'hidratos {esc(targets["carbs"])} y grasa {esc(targets["grasa"])}.</p>'
-                         '<div class="grid2">')
-            for i, menu in enumerate(menus_for(today, session_type, big=big), 1):
+            targets = DIET.get(info.get("session_type"), DIET["descanso"])
+            extra = " · tirada de 26 km o más: hidratos ampliados" if info.get("big") else ""
+            menu_html = (f'<p class="sub">Mañana, {esc(info["date"].strftime("%A %d/%m"))} '
+                         f'({esc(info["kind"])}){esc(extra)}. Referencia del plan: {esc(targets["kcal"])}, '
+                         f'proteína {esc(targets["prot"])}, hidratos {esc(targets["carbs"])} y grasa {esc(targets["grasa"])}. '
+                         f'Tres opciones completas: elige una y síguela entera.</p><div class="grid2">')
+            for menu in info.get("menus", []):
                 rows = ''.join(f'<li><b>{esc(name)}:</b> {esc(meal)}</li>' for name, meal in menu['meals'])
-                menu_html += (f'<div class="card"><h3>Opción {i} · día completo</h3><ul>{rows}</ul>'
+                menu_html += (f'<div class="card"><h3>{esc(menu["label"])}</h3><ul>{rows}</ul>'
                               f'<p class="sub">Estimación: ~{menu["kcal"]} kcal · proteína {menu["protein"]} g · '
                               f'hidratos {menu["carbs"]} g · grasa {menu["fat"]} g.</p></div>')
-            menu_html += ('</div><p class="sub">Cifras aproximadas calculadas con valores genéricos y 4/4/9 kcal por g; '
-                          'pueden variar por marca y preparación. Pesos de arroz, patata, lentejas, pollo y pescado ya cocinados; '
-                          'avena en seco y fruta sin piel. Escoge una opción completa: mezclar platos cambia los totales. '
-                          'Si cambias o descansas en lugar de la sesión prevista, reajusta las raciones. Ejemplos sin preferencias ni alergias conocidas; adapta ingredientes e hidratación y consulta '
-                          'a un dietista-nutricionista si tienes alergias, necesidades médicas o dudas.</p>')
-        html = set_html(html, "DIETA_MENU", menu_html, notes, "dieta: menús diarios actualizados")
+            menu_html += ('</div><p class="sub">Cifras aproximadas con valores genéricos y 4/4/9 kcal por g; '
+                          'varían por marca y preparación. Arroz, patata, lentejas, pollo y pescado ya cocinados; '
+                          'avena en seco y fruta sin piel. No mezcles platos de opciones distintas. '
+                          'Ejemplos sin preferencias ni alergias conocidas: adapta ingredientes e hidratación y '
+                          'consulta a un dietista-nutricionista si tienes alergias o necesidades médicas.</p>')
+        html = set_html(html, "DIETA_MENU", menu_html, notes, "dieta: menú de mañana (3 opciones)")
     last14 = (coros or {}).get("latest_14") or {}
     steps_avg = stats.as_number(last14.get("steps_avg"))
 
@@ -1601,16 +1602,135 @@ def apply_recos(html, acts, coros, today, notes):
     return html
 
 
+def _filas_plan(week_nums, con_fecha=True):
+    """Filas de las tablas de plan a partir del calendario detallado.
+
+    Se generan desde `training_plan` para que la tabla y lo que se envía cada
+    día no puedan decir cosas distintas (volumen, calidad y tirada salen del
+    mismo sitio).
+    """
+    filas = []
+    for n in week_nums:
+        if not training_plan.FIRST_WEEK <= n <= training_plan.PLAN_WEEKS:
+            continue
+        week = training_plan.WEEKS[n - training_plan.FIRST_WEEK]
+        sesiones = week["sessions"]
+        km = training_plan.total_km_week(week)
+        km_txt = f"~{(km[0] + km[1]) / 2:.0f} km" if km else "—"
+        lunes = training_plan.PLAN_START + timedelta(weeks=n - 1)
+        etiqueta = f"{n}"
+        if con_fecha:
+            etiqueta += f" · {lunes.day} {MESES[lunes.month - 1].lower()}"
+        fase = week["fase"]
+        if "descarga" in (fase or "").lower():
+            fase = "Descarga"
+        elif "carrera" in (fase or "").lower():
+            fase = "Carrera"
+        elif "recuperación" in (fase or "").lower():
+            fase = "Recuperación"
+        elif fase.startswith("Maratón ("):
+            fase = fase[len("Maratón ("):-1].capitalize()
+        calidad = sesiones[2].get("summary") or "—"
+        larga = sesiones[6].get("summary") or "—"
+        filas.append(f'<tr><td>{esc(etiqueta)}</td><td>{esc(fase)}</td><td>{esc(calidad)}</td>'
+                     f'<td>{esc(larga)}</td><td class="num">{esc(km_txt)}</td></tr>')
+    return "".join(filas)
+
+
+def apply_plan_tables(html, today, notes):
+    """Regenera las filas de las tablas de los bloques 2 y 3 desde el plan."""
+    if has_marker(html, "PLAN_B2"):
+        html = set_html(html, "PLAN_B2", _filas_plan(range(14, 21)), notes,
+                        "tabla bloque 2 (semanas 14-20)")
+    if has_marker(html, "PLAN_B3"):
+        html = set_html(html, "PLAN_B3", _filas_plan(range(21, 33)), notes,
+                        "tabla bloque 3 (semanas 21-32)")
+    return html
+
+
+def apply_weekly_review(html, acts, coros, today, notes):
+    """Revisión semanal del lunes: cumplimiento, señales y ajustes."""
+    if not has_marker(html, "WEEKLY_REVIEW"):
+        return html
+    from daily_brief import weekly_review_for
+    rev = weekly_review_for(today, acts, coros)
+    status = (rev.get("status") or "sin datos").capitalize()
+    datos = []
+    if rev.get("done_km") is not None:
+        datos.append(f"<b>{rev['done_km']:g} km/semana</b> de media (plan ~{rev['planned_km']:g})")
+    if rev.get("runs_mean") is not None:
+        datos.append(f"{rev['runs_mean']:g} salidas/semana")
+    if rev.get("strength_mean") is not None:
+        datos.append(f"{rev['strength_mean']:g} de fuerza/semana")
+    if rev.get("sleep_mean") is not None:
+        datos.append(f"{rev['sleep_mean']:g} h de sueño")
+    score = f" · cumplimiento {rev['score']} %" if rev.get("score") is not None else ""
+    clase = {"en plan": "ok", "flojo": "warn", "exceso": "warn"}.get(rev.get("status"), "")
+    signals = "".join(
+        f'<div class="metric"><span>{"⚠" if c == "rojo" else ("✓" if c == "verde" else "•")}</span>'
+        f'<span class="v" style="font-weight:500;font-size:12px;text-align:right">{esc(txt)}</span></div>'
+        for c, txt in rev.get("signals", []))
+    actions = "".join(f"<li>{esc(a)}</li>" for a in rev.get("actions", []))
+    content = (f'<div class="card {"warn" if clase == "warn" else ""}">'
+               f'<h3>Semana {esc(str(rev.get("week_num") or "—"))} · {esc(status)}{score}</h3>'
+               + (f'<p class="sub">{" · ".join(datos)}.</p>' if datos else "")
+               + (f'<div class="metrics">{signals}</div>' if signals else "")
+               + (f'<h3>Ajustes para esta semana</h3><ul>{actions}</ul>' if actions else "")
+               + '<p class="sub">Compara lo planificado con lo registrado en Strava (carreras y fuerza) y en Coros '
+                 '(FC reposo, HRV, sueño y carga). Los topes son prudentes a propósito: mejor una semana corta que '
+                 'una lesión. No sustituye el criterio de un entrenador.</p></div>')
+    return set_html(html, "WEEKLY_REVIEW", content, notes,
+                    f"revisión semanal: {rev.get('status')}")
+
+
 def apply_adherence(html, acts, today, notes):
     if not has_marker(html, "ADHERENCE"):
         return html
-    from daily_brief import assess_adherence
+    from daily_brief import assess_adherence, yesterday_report, get_today_plan
+    from activity_report import fmt_pace, fmt_dur
     result = assess_adherence(today, acts)
+    report = result.get("report") or {}
+    plan_hoy = get_today_plan(today) or {}
+
+    # Números de ayer (Strava + Coros) en tabla, no en un párrafo corrido.
+    rows = "".join(
+        f'<div class="metric"><span>{esc(k)}</span><span class="v">{esc(str(v))}</span></div>'
+        for k, v in (report.get("numbers") or [])[:12])
+    flags = "".join(f"<li>{esc(f)}</li>" for f in (report.get("flags") or []))
+
+    sesion = ""
+    session = plan_hoy.get("session") or {}
+    if session:
+        def lista(valor):
+            if isinstance(valor, (list, tuple)):
+                return "<ul>" + "".join(f"<li>{esc(v)}</li>" for v in valor if v) + "</ul>"
+            return f"<p>{esc(valor)}</p>" if valor else ""
+        km = session.get("total_km")
+        km_txt = ""
+        if isinstance(km, tuple):
+            km_txt = f"{km[0]:g}-{km[1]:g} km" if km[0] != km[1] else f"{km[0]:g} km"
+        sesion = (f'<div class="card"><h3>Hoy · {esc(session.get("title") or "")}</h3>'
+                  f'<p class="sub">{esc(session.get("summary") or "")}'
+                  + (f" · volumen {esc(km_txt)}" if km_txt else "")
+                  + f' · esfuerzo {esc(session.get("rpe") or "—")}</p>'
+                  f'<h3>Calentamiento</h3>{lista(session.get("warmup"))}'
+                  f'<h3>Bloque principal</h3>{lista(session.get("main"))}'
+                  f'<h3>Vuelta a la calma</h3>{lista(session.get("cooldown"))}'
+                  f'<h3>Comer/beber</h3>{lista(session.get("fuel"))}'
+                  f'<h3>Qué revisar al acabar</h3>{lista(session.get("checks"))}</div>')
+
     content = (f'<div class="card"><h3>Ayer · {esc((today - timedelta(days=1)).isoformat())}</h3>'
-               f'<p><b>Plan previsto:</b> {esc(result["yesterday_plan"])}</p><p><b>Registrado en Strava:</b> {esc(result["recorded"])}</p><p>{esc(result["yesterday"])}</p><h3>Plan de hoy</h3><p>{esc(result["today"])}</p>'
-               f'<h3>Análisis del entreno de ayer</h3><p>{esc(result["analysis"])}</p>'
+               f'<p><b>Plan previsto:</b> {esc(result["yesterday_plan"])}</p>'
+               f'<p><b>Registrado en Strava:</b> {esc(result["recorded"])}</p>'
+               f'<p>{esc(result["yesterday"])}</p>'
+               + (f'<div class="metrics">{rows}</div>' if rows else "")
+               + (f'<h3>Avisos del día</h3><ul>{flags}</ul>' if flags else "")
+               + f'<h3>Análisis del entreno de ayer</h3><p>{esc(result["analysis"])}</p>'
                f'<h3>Alternativa orientativa</h3><p>{esc(result["advice"])}</p>'
-               '<p class="sub">Basado solo en actividades registradas en Strava; no verifica cumplimiento exacto, actividades no sincronizadas ni sensaciones. No modifica el plan.</p></div>')
+               '<p class="sub">Se calcula con los datos de Strava (distancia, ritmo en movimiento, vueltas, FC, '
+               'desnivel y paradas) y de Coros (FC reposo, HRV, sueño y carga). No verifica sensaciones ni '
+               'actividades sin sincronizar, y no modifica el plan por sí solo.</p></div>'
+               + sesion)
     return set_html(html, "ADHERENCE", content, notes, "seguimiento del plan actualizado")
 
 
@@ -1643,6 +1763,8 @@ def main():
     # Fotograma de los valores manuales ANTES de tocar nada, indexado por el
     # lunes al que le tocan, para poder conservarlos al desplazar la ventana.
     manual_by_week = snapshot_weekly_manual(html)
+
+    html = safe(html, "tablas del plan", lambda h: apply_plan_tables(h, today, notes), notes)
 
     if args.only_coros:
         acts = []
@@ -1686,6 +1808,9 @@ def main():
         if not strava_ok:
             html = set_html(html, "RACES", "<p>Strava no disponible: no se pueden actualizar las carreras.</p>")
         html = safe(html, "Seguimiento", lambda h: apply_adherence(h, acts if strava_ok else None, today, notes), notes)
+        if not args.only_coros:
+            html = safe(html, "Revisión semanal",
+                        lambda h: apply_weekly_review(h, acts if strava_ok else None, coros, today, notes), notes)
 
         # Tarjeta de la semana en curso (solo si Strava devolvió algo: sin
         # actividades no sabemos si es descanso o un fallo de la API)

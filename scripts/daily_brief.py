@@ -42,31 +42,10 @@ import marathon_goal
 # 1. CONFIG — ajusta aquí si cambia algo de tu plan o tus datos
 # ---------------------------------------------------------------------------
 
-PLAN_START = date(2026, 9, 7)  # lunes = semana 1, día 1 del bloque 10K
 
-# ---------------------------------------------------------------------------
-# Objetivos del ciclo. La maratón del 25 de abril de 2027 es el objetivo final:
-# el plan son 33 semanas (8 de 10K + 12 de 21K + 13 de maratón).
-# ---------------------------------------------------------------------------
-GOAL_MARATHON = date(2027, 4, 25)      # domingo, semana 33 del plan
-GOAL_MARATHON_TIME = "3:30:00"         # objetivo A
-GOAL_MARATHON_PACE = "4:58/km"         # 3:30 / 42,195 km
-GOAL_MARATHON_TIME_B = "3:40-3:45"     # plan B si el pico no sale como se espera
-GOAL_HALF = date(2027, 1, 24)          # Mitja de Granollers, semana 20
-
-# Carreras del ciclo: día → descripción. La carrera sustituye la sesión del día
-# y usa la pauta nutricional de tirada larga (carga de hidratos).
-RACES = {
-    date(2026, 11, 8): {"name": "Cursa Bombers Barcelona", "distance": "10K",
-                        "desc": "Cursa Bombers Barcelona — 10K"},
-    date(2026, 11, 29): {"name": "Cursa Jean Bouin", "distance": "10K",
-                         "desc": "Cursa Jean Bouin — 10K"},
-    GOAL_HALF: {"name": "Mitja de Granollers", "distance": "21K",
-                "desc": "Mitja de Granollers — 21K. Objetivo orientativo: 1:40:00."},
-    GOAL_MARATHON: {"name": "Maratón", "distance": "42,195 km", "marathon": True,
-                    "desc": (f"MARATÓN — 42,195 km. Objetivo: {GOAL_MARATHON_TIME} "
-                             f"({GOAL_MARATHON_PACE}). Sal a 4:55-5:00/km los primeros 10 km.")},
-}
+# Objetivos y carreras: una sola fuente de verdad en scripts/training_plan.py
+# (GOAL_MARATHON, GOAL_MARATHON_TIME, GOAL_MARATHON_PACE, GOAL_HALF y RACES se
+# importan arriba). Aquí solo queda lo que es del correo.
 
 WEIGHT_KG = 73
 HR_REST = 50
@@ -101,94 +80,28 @@ def zones_for(hr_rest=HR_REST):
 
 ZONES = zones_for()
 
-# Plan semana a semana (33 semanas: 8 de bloque 10K + 12 de bloque 21K +
-# 13 de bloque maratón). facil / calidad / larga = descripción de la sesión ese
-# día; nota = aviso que sale destacado en el correo.
-# Ritmo objetivo de la maratón: 4:58/km (3:30:00). Los tramos a ritmo maratón
-# dentro de las tiradas se escriben como "a 4:58/km" para que el análisis de
-# vueltas del correo los reconozca.
-WEEKS = [
-    # Bloque 1 — 10K (semanas 1-8)
-    {"facil": "7-9 km Z2 (5:50-6:05/km)", "calidad": "6x800m @4:20-4:25/km, rec. 2min trote", "larga": "12-13 km Z2"},
-    {"facil": "7-9 km Z2 (5:50-6:05/km)", "calidad": "6x800m @4:20-4:25/km, rec. 2min trote", "larga": "12-13 km Z2"},
-    {"facil": "8-10 km Z2", "calidad": "5x1000m @4:25-4:30/km, rec. 90s", "larga": "14 km Z2, últimos 3 km a 5:00/km"},
-    {"facil": "8-10 km Z2", "calidad": "5x1000m @4:25-4:30/km, rec. 90s", "larga": "14 km Z2, últimos 3 km a 5:00/km"},
-    {"facil": "8 km Z2", "calidad": "4x1600m @4:30-4:35/km, rec. 3min", "larga": "15-16 km, con 5 km a ritmo objetivo (4:28-4:32/km)"},
-    {"facil": "8 km Z2", "calidad": "4x1600m @4:30-4:35/km, rec. 3min", "larga": "15-16 km, con 5 km a ritmo objetivo (4:28-4:32/km)"},
-    {"facil": "7 km Z2 suave", "calidad": "3x1000m @4:18-4:22/km, rec. 3min", "larga": "10 km Z2"},
-    {"facil": "5 km Z2", "calidad": "4x400m suave + 2 progresivos a ritmo objetivo", "larga": None, "nota": "¡Carrera de 10K el domingo! Objetivo: <45:00."},
-    # Bloque 2 — 21K (semanas 9-20)
-    {"facil": "5 km Z2 suave", "calidad": "4x400m suave + 2 progresivos, sin forzar", "larga": "Cursa Bombers Barcelona — 10K", "nota": "Domingo 8 de noviembre: Cursa Bombers Barcelona (10K). La carrera sustituye la tirada larga."},
-    {"facil": "4-5 km Z2 muy suave, solo si estás recuperado", "calidad": None, "larga": "8-10 km Z2 suave, solo si estás recuperado", "nota": "Semana de recuperación tras Bombers: prioriza descanso si persiste la fatiga."},
-    {"facil": "8-9 km Z2", "calidad": "tempo semanal @4:50-5:00/km", "larga": "14 km progresiva"},
-    {"facil": "5 km Z2 suave", "calidad": "4x400m suave + 2 progresivos, sin forzar", "larga": "Cursa Jean Bouin — 10K", "nota": "Domingo 29 de noviembre: Cursa Jean Bouin (10K). La carrera sustituye la tirada larga."},
-    {"facil": "4-5 km Z2 muy suave, solo si estás recuperado", "calidad": None, "larga": "10-12 km Z2 suave, solo si estás recuperado", "nota": "Semana de recuperación tras Jean Bouin: prioriza descanso si persiste la fatiga."},
-    {"facil": "6 km Z2 suave (descarga -30%)", "calidad": None, "larga": "11 km"},
-    {"facil": "8 km Z2", "calidad": "ritmo 21K específico", "larga": "17-19 km, con 10-12 km a 4:44-4:48/km"},
-    {"facil": "8 km Z2", "calidad": "ritmo 21K específico", "larga": "17-19 km, con 10-12 km a 4:44-4:48/km"},
-    {"facil": "6 km Z2 suave (descarga)", "calidad": None, "larga": "13 km suave"},
-    {"facil": "7-8 km Z2 suave", "calidad": "tempo controlado 3-4 km a 4:50-5:00/km", "larga": "14-15 km Z2 suave"},
-    {"facil": "5-6 km Z2 suave", "calidad": "3x1000m a ritmo 21K, sin forzar", "larga": "10-12 km Z2 suave"},
-    {"facil": "4-5 km Z2 muy suave + strides", "calidad": None, "larga": None, "nota": "¡Carrera de 21K el domingo! Objetivo: 1:40:00."},
-    # ---------------------------------------------------------------------
-    # Bloque 3 — Maratón (semanas 21-33, del 25 ene al 25 abr 2027).
-    # 4 días/semana (lunes fácil, miércoles calidad, jueves fácil, domingo
-    # larga). Objetivo: 3:30 (4:58/km). Fases: desarrollo (21-25), pico
-    # (26-30) y afinado (31-33), con descargas en las semanas 25 y 28.
-    # Volumen aproximado por semana (fácil + calidad + larga):
-    # 23, 36, 41, 47, 35, 51, 54, 41, 55, 63, 36, 26 y la carrera.
-    # Se sube como mucho ~15 % entre semanas y menos al salir de una descarga.
-    # ---------------------------------------------------------------------
-    {"facil": "5 km Z2 muy suave", "calidad": None,
-     "larga": "12-14 km Z2 muy suave, solo si estás recuperado de la Mitja",
-     "nota": "Semana de recuperación tras la Mitja de Granollers: si hay fatiga o molestias, descansa sin culpa."},
-    {"facil": "6 km Z2", "calidad": "6x1000m a ritmo 21K (4:44-4:48/km), rec. 90s",
-     "larga": "13-15 km Z2, últimos 3 km a 5:15/km",
-     "nota": "Vuelta a la carga. Si la Mitja te dejó tocado, repite una semana más de recuperación antes de esto."},
-    {"facil": "7 km Z2", "calidad": "3x2000m a 4:40-4:45/km, rec. 2min",
-     "larga": "16-17 km Z2 suave (5:30-5:45/km)"},
-    {"facil": "7 km Z2", "calidad": "1h20 de rodaje con 2x15min a 4:45-4:50/km, rec. 5min",
-     "larga": "18-20 km Z2, con los últimos 8 km a 4:58/km",
-     "nota": "Primera tirada con tramo largo a ritmo maratón: si los últimos 8 km a 4:58 no salen cómodos, el objetivo realista baja a 3:40-3:45."},
-    {"facil": "6 km Z2 suave (descarga -25%)", "calidad": "5x1000m a 4:40/km, rec. 90s",
-     "larga": "14 km Z2", "nota": "Semana de descarga: sirve para asimilar, no para demostrar nada."},
-    {"facil": "7-8 km Z2", "calidad": "3x3000m a 4:45-4:50/km, rec. 3min",
-     "larga": "22-24 km Z2 (5:25-5:40/km)",
-     "nota": "Arranca el pico de volumen: dos sesiones de 2h o más por semana (calidad larga + tirada). La fuerza (2x25-30 min) pasa a ser obligatoria."},
-    {"facil": "8 km Z2", "calidad": "12-14 km con 10 km a 4:58/km (ritmo maratón)",
-     "larga": "24-26 km Z2, con los últimos 8 km a 5:05/km",
-     "nota": "La semana más exigente del primer tramo del pico. Si el domingo acabas roto, recorta la siguiente un 20%."},
-    {"facil": "6 km Z2 suave (descarga)", "calidad": "3x2000m a 4:50/km, rec. 2min",
-     "larga": "18-20 km Z2 suave"},
-    {"facil": "7 km Z2", "calidad": "2x5000m a 4:58/km, rec. 3min",
-     "larga": "26-28 km Z2, con los últimos 8 km a 5:05/km",
-     "nota": "Penúltima carga fuerte antes de la tirada más larga del plan."},
-    {"facil": "8 km Z2", "calidad": "2x6 km a 4:58/km con 3 km suaves en medio (ensayo de maratón)",
-     "larga": "30-32 km Z2 (5:25-5:40/km), últimos 6 km a 5:05/km",
-     "nota": "La semana y la tirada más largas del plan, y el ensayo de ritmo. Estrena en ella la ropa, las zapatillas y los geles: lo que no hayas probado, no lo estrenes el día de la carrera."},
-    {"facil": "5 km Z2 suave", "calidad": "3x2000m a 4:55/km, rec. 2min",
-     "larga": "15-17 km Z2 suave",
-     "nota": "Empieza el afinado: a partir de aquí solo se recorta (unas -35 %). Nada nuevo, nada que estrenar."},
-    {"facil": "4 km Z2 + 4 progresivos", "calidad": "3x1000m a 4:50/km, rec. 2min",
-     "larga": "10-12 km Z2 suave"},
-    {"facil": "4 km Z2 + 6 progresivos", "calidad": None, "larga": None,
-     "nota": ("¡MARATÓN EL DOMINGO 25! Objetivo A: 3:30 (4:58/km). Plan B: 3:40-3:45 si el día no acompaña. "
-              "Sal a 4:55-5:00/km los primeros 10 km, toma un gel cada 35-40 min desde el km 5, bebe en cada avituallamiento.")},
-]
+# Plan detallado día a día (semanas 14-33): vive en `scripts/training_plan.py`.
+# Aquí solo se reexporta para no romper lo que ya lo usaba.
+from training_plan import (  # noqa: E402
+    PLAN_START, PLAN_WEEKS, GOAL_MARATHON, GOAL_MARATHON_TIME, GOAL_MARATHON_PACE,
+    GOAL_MARATHON_TIME_B, GOAL_HALF, RACES, WEEKS, WEEKS_HISTORICO,
+    all_weeks as _all_weeks,
+)
+import training_plan as tp  # noqa: E402
+import meal_plan  # noqa: E402
+import activity_report  # noqa: E402
+import weekly_review  # noqa: E402
 
-# día de la semana (0=lunes) -> tipo de sesión
-DAY_TO_SESSION = {0: "facil", 2: "calidad", 3: "facil", 6: "larga"}
-
+# Tipos de día con dieta propia (la fuerza también come como un día de carga).
 DIET = {
-    "descanso": {"kcal": "2.350-2.500 kcal", "prot": "117-131 g", "carbs": "220-365 g (3-5 g/kg)", "grasa": "75-95 g"},
-    "facil": {"kcal": "2.600-2.800 kcal", "prot": "117-131 g", "carbs": "220-365 g (3-5 g/kg)", "grasa": "75-95 g"},
-    "calidad": {"kcal": "2.900-3.200 kcal", "prot": "117-131 g", "carbs": "440-585 g (6-8 g/kg)", "grasa": "75-95 g"},
-    "larga": {"kcal": "2.900-3.200 kcal", "prot": "117-131 g", "carbs": "440-585 g (6-8 g/kg)", "grasa": "75-95 g"},
-    # Día de maratón: desayuno 3h antes, carga durante la carrera y recarga en
-    # las 2h siguientes. Las cifras son el total del día, no de una toma.
-    "maraton": {"kcal": "3.300-3.600 kcal", "prot": "120-135 g", "carbs": "500-650 g (7-9 g/kg)", "grasa": "70-90 g"},
-    # Día después de la maratón (y las 48-72h siguientes).
-    "postmaraton": {"kcal": "2.600-2.900 kcal", "prot": "120-135 g", "carbs": "380-500 g (5-7 g/kg)", "grasa": "75-95 g"},
+    "descanso": {"kcal": "2.200-2.450 kcal", "prot": "120-150 g", "carbs": "250-330 g (3,5-4,5 g/kg)", "grasa": "55-70 g"},
+    "facil": {"kcal": "2.500-2.750 kcal", "prot": "120-150 g", "carbs": "330-420 g (4,5-5,5 g/kg)", "grasa": "55-70 g"},
+    "fuerza": {"kcal": "2.450-2.700 kcal", "prot": "125-155 g", "carbs": "320-400 g (4,5-5,5 g/kg)", "grasa": "55-70 g"},
+    "calidad": {"kcal": "2.800-3.100 kcal", "prot": "125-155 g", "carbs": "420-500 g (5,5-7 g/kg)", "grasa": "60-75 g"},
+    "larga": {"kcal": "2.900-3.250 kcal", "prot": "125-155 g", "carbs": "440-520 g (6-7 g/kg)", "grasa": "60-75 g"},
+    "maraton": {"kcal": "3.200-3.500 kcal", "prot": "125-155 g", "carbs": "500-600 g (7-8 g/kg)", "grasa": "60-80 g"},
+    "postmaraton": {"kcal": "2.400-2.700 kcal", "prot": "125-155 g", "carbs": "320-420 g (4,5-5,5 g/kg)", "grasa": "55-70 g"},
+    "libre": {"kcal": "—", "prot": "—", "carbs": "—", "grasa": "—"},
 }
 
 
@@ -309,90 +222,123 @@ def get_coros_summary(today=None):
 # 4. Armar el plan y la dieta de hoy
 # ---------------------------------------------------------------------------
 
-# Fases de las 33 semanas (bloque 3): desarrollo, pico y afinado.
-MARATHON_BUILD_WEEKS = (21, 25)
-MARATHON_PEAK_WEEKS = (26, 30)
-MARATHON_TAPER_WEEKS = (31, 33)
+from training_plan import phase_for_week, bloque_for_week  # noqa: E402,F401  (reexportados)
 
 
-def phase_for_week(week_num):
-    """Fase legible de la semana del plan (1-33)."""
-    if week_num <= 8:
-        return "10K"
-    if week_num <= 20:
-        return "21K"
-    if week_num <= 25:
-        return "Desarrollo maratón"
-    if week_num <= 30:
-        return "Pico maratón"
-    return "Afinado maratón"
+def diet_kind_of(kind, race=None):
+    """Tipo de dieta: la carrera usa la pauta de tirada larga (o la de maratón)."""
+    if kind != "carrera":
+        return kind
+    return "maraton" if (race or {}).get("marathon") else "larga"
 
 
-def posts_marathon_type(today=None):
-    """Tipo de dieta/sesión en las dos semanas siguientes a la maratón.
-
-    Las dos son de recuperación, pero la segunda ya admite trotes suaves (ver
-    la descripción de la sesión en `get_today_plan`). Tiene pauta propia
-    (`DIET["postmaraton"]`) en vez de la de descanso.
-    """
-    return "postmaraton"
+# Semanas 1-13 (histórico): día de la semana -> tipo de sesión.
+DAY_TO_SESSION = {0: "facil", 2: "calidad", 3: "facil", 6: "larga"}
 
 
 def get_today_plan(today):
-    days_in = (today - PLAN_START).days
-    if days_in < 0:
+    """Plan del día: sesión detallada (dict) + tipo de dieta.
+
+    `session_desc` es el resumen de una línea que usan el correo, el dashboard y
+    los tests; `session` es la sesión completa (calentamiento, bloques, fuerza).
+    Las semanas 1-13 se quedan con el resumen histórico; de la 14 a la 33 el
+    calendario es día a día (training_plan); después, recuperación.
+    """
+    data = tp.plan_for(today)
+    if data is not None:
+        session = data["session"]
+        race = data.get("race")
+        return {"week_num": data["week_num"], "bloque": data["bloque"],
+                "fase": data["fase"],
+                # Un día de carrera come como tirada larga (o como maratón).
+                "session_type": diet_kind_of(session["kind"], race),
+                "session_desc": session["summary"], "session": session,
+                "title": session["title"], "nota": data.get("nota"),
+                "race": data.get("race")}
+    if today < PLAN_START:
         return None  # el plan todavía no empieza
-    if days_in >= len(WEEKS) * 7:
-        days_since_race = (today - GOAL_MARATHON).days
-        # Semanas 34-35 (hasta el 9 de mayo): recuperación de maratón, la pauta
-        # de la dieta sigue siendo postmaratón y el entrenamiento es mínimo.
-        if (today - PLAN_START).days < len(WEEKS) * 7 + 14:
-            session_type = posts_marathon_type(today)
-            session_desc = {0: "Descanso total o paseo muy suave: recuperación de maratón.",
-                            2: "3-4 km de trote muy suave, solo si las piernas responden.",
-                            3: "Descanso o movilidad 20 min.",
-                            6: "5-7 km Z2 muy suave (sin ritmo, sin series)."}.get(today.weekday(), "Descanso.")
-            recovery_week = 34 if days_since_race < 7 else 35
-            return {"week_num": recovery_week,
-                    "bloque": "Recuperación maratón", "fase": "Recuperación",
-                    "session_type": session_type, "session_desc": session_desc,
-                    "nota": (f"Han pasado {days_since_race} días desde la maratón. No vuelvas a entrenar "
-                             f"hasta estar 48-72h sin agujetas y con ganas; si has tenido que reducir el volumen "
-                             f"por molestias, alarga esta fase.")}
-        return {"week_num": len(WEEKS), "bloque": "Recuperación maratón", "fase": "Recuperación",
-                "session_type": "descanso",
-                "session_desc": ("Plan completado. Recuperación tras la maratón: 2-3 semanas de descanso "
-                                 "o actividad suave antes de preparar el siguiente ciclo."),
-                "nota": "El plan finalizó el 25 de abril de 2027 con la maratón; toca desconectar antes del siguiente ciclo.",
-                "plan_finished": True}
-    week_idx = days_in // 7
-    week = WEEKS[week_idx]
-    session_type = DAY_TO_SESSION.get(today.weekday(), "descanso")
-    session_desc = week.get(session_type)
-    # Las carreras sustituyen la sesión del día y usan la pauta de tirada larga.
-    race = RACES.get(today)
-    if race:
-        # El día de la maratón tiene su propia pauta nutricional (maraton); el
-        # resto de carreras usan la de tirada larga.
-        session_type = "maraton" if race.get("marathon") else "larga"
-        session_desc = race["desc"]
-    # Días especiales del bloque de maratón (justo después de la Mitja y la
-    # semana de la maratón: descanso de verdad el sábado, nada de calidad).
-    if today in (date(2026, 11, 5), date(2026, 11, 26)):
-        session_desc = "4 km Z2 muy suave o descanso si hay fatiga"
-    if today == date(2027, 4, 24):
-        session_type, session_desc = "descanso", "Descanso absoluto o 20 min de paseo. Día antes de la maratón: nada de trote."
-    if session_desc is None:
-        session_type = "descanso"
-        session_desc = "Descanso o fuerza 25-30 min (sentadilla, zancada, puente de glúteo, core)."
-    return {
-        "week_num": week_idx + 1,
-        "bloque": "10K" if week_idx < 8 else ("21K" if week_idx < 20 else "Maratón"),
-        "fase": phase_for_week(week_idx + 1),
-        "session_type": session_type,
-        "session_desc": session_desc,
-        "nota": week.get("nota"),
-    }
+
+    days_in = (today - PLAN_START).days
+    if days_in < len(WEEKS_HISTORICO) * 7:
+        # Semanas 1-13: resumen semanal clásico (histórico ya completado).
+        week_idx = days_in // 7
+        week = WEEKS_HISTORICO[week_idx]
+        session_type = DAY_TO_SESSION.get(today.weekday(), "descanso")
+        session_desc = week.get(session_type)
+        # Días especiales (post-carrera) del plan histórico.
+        especial = tp.SPECIAL.get(today)
+        if especial is not None:
+            return {"week_num": week_idx + 1,
+                    "bloque": tp.bloque_for_week(week_idx + 1)[0],
+                    "fase": tp.phase_for_week(week_idx + 1),
+                    "session_type": especial["kind"],
+                    "session_desc": especial["summary"],
+                    "session": especial, "title": especial["title"],
+                    "nota": week.get("nota"), "race": RACES.get(today)}
+        race = RACES.get(today)
+        if race:
+            session_type = "maraton" if race.get("marathon") else "larga"
+            session_desc = RACES[today].get("desc") or f"{race['name']} — {race['distance']}"
+        if session_desc is None:
+            session_type = "descanso"
+            session_desc = "Descanso o fuerza 25-30 min (sentadilla, zancada, puente de glúteo, core)."
+        return {"week_num": week_idx + 1,
+                "bloque": tp.bloque_for_week(week_idx + 1)[0],
+                "fase": tp.phase_for_week(week_idx + 1),
+                "session_type": session_type, "session_desc": session_desc,
+                "session": tp.detalle_desde_texto(session_type, session_desc),
+                "title": session_type.capitalize(),
+                "nota": week.get("nota"), "race": race}
+
+    # Semanas 34-35: recuperación de la maratón.
+    days_since_race = (today - GOAL_MARATHON).days
+    if days_since_race < 14:
+        recovery_week = 34 if days_since_race < 7 else 35
+        base = tp.rest_week(recovery_week)
+        base["session_type"] = "postmaraton"
+        base["session_desc"] = base["session"]["summary"]
+        base["title"] = base["session"]["title"]
+        return base
+
+    base = tp.rest_week(PLAN_WEEKS, fase="Recuperación")
+    base["session_type"] = "descanso"
+    base["session"]["summary"] = ("Plan completado. Recuperación tras la maratón: 2-3 semanas de descanso "
+                                  "o actividad suave antes de preparar el siguiente ciclo.")
+    base["session_desc"] = base["session"]["summary"]
+    base["title"] = base["session"]["title"]
+    base["plan_finished"] = True
+    return base
+
+
+def diet_for(day):
+    """(tipo, descripción) para calcular la dieta de un día."""
+    plan = get_today_plan(day)
+    if plan is None:
+        return None, ""
+    return plan["session_type"], plan.get("session_desc") or ""
+
+
+# ---------------------------------------------------------------------------
+# 4b. Informe del día anterior (Strava + Coros + plan)
+# ---------------------------------------------------------------------------
+
+def yesterday_report(today, acts, coros=None):
+    """Informe detallado de ayer: qué se pedía, qué se hizo y cómo salió."""
+    yesterday = today - timedelta(days=1)
+    plan_y = get_today_plan(yesterday)
+    seen = None if acts is None else [a for a in acts if a.get("date") == yesterday]
+    if seen is None:
+        return {"available": False, "day": yesterday,
+                "planned": (plan_y or {}).get("session_desc"),
+                "verdict": ["No se pudo consultar Strava: no hay datos de ayer."],
+                "numbers": [], "flags": [], "headline": "Sin datos de Strava."}
+    report = activity_report.evaluate((plan_y or {}).get("session"), seen, coros, day=yesterday)
+    report["available"] = True
+    report["day"] = yesterday
+    report["plan_title"] = (plan_y or {}).get("title")
+    report["plan_desc"] = (plan_y or {}).get("session_desc")
+    report["headline"] = activity_report.headline(report)
+    return report
 
 
 def _activity_summary(activities):
@@ -518,7 +464,7 @@ def assess_adherence(today, acts):
     today_desc = (planned or {}).get("session_desc", "Plan aún no iniciado.")
     seen = None if acts is None else [a for a in acts if a.get("date") == yesterday]
     recorded = "Strava no está disponible; no se puede comprobar qué se hizo." if seen is None else _activity_summary(seen)
-    if not previous or not planned or yesterday < PLAN_START or yesterday >= PLAN_START + timedelta(weeks=len(WEEKS)):
+    if not previous or previous.get("plan_finished") or not planned or yesterday < PLAN_START or yesterday > GOAL_MARATHON + timedelta(days=14):
         return {"yesterday": "Ayer no había una sesión dentro del plan; no se puede evaluar el cumplimiento.",
                 "yesterday_plan": "Fuera del plan.", "recorded": recorded, "today": today_desc,
                 "analysis": "Sin sesión prevista no hay referencia de ritmos para comparar.", "advice": "Sin comparación disponible; ten en cuenta las actividades registradas y tus sensaciones."}
@@ -597,6 +543,15 @@ def assess_adherence(today, acts):
         advice = "Mantén la sesión prevista si te encuentras bien; ante dolor o fatiga, prioriza descanso."
     return {"yesterday": status, "yesterday_plan": previous["session_desc"], "recorded": recorded,
             "today": today_desc, "analysis": analyse_training(previous, running), "advice": advice}
+
+
+# ---------------------------------------------------------------------------
+# 4c. Revisión semanal (los lunes)
+# ---------------------------------------------------------------------------
+
+def weekly_review_for(today, acts, coros):
+    """Revisión semanal lista para pintar (solo tiene sentido los lunes)."""
+    return weekly_review.review(acts, coros, today)
 
 
 # ---------------------------------------------------------------------------
@@ -720,8 +675,128 @@ def _goal_html(today, strava):
             f"Strava de 12 meses). No cambia el plan: para eso están las recomendaciones.</span></div>")
 
 
-def build_email_html(today, plan, strava, coros):
-    diet = DIET[plan["session_type"]]
+# ---------------------------------------------------------------------------
+# 5b. Bloques HTML del correo
+# ---------------------------------------------------------------------------
+
+def _session_html(session):
+    """La sesión de hoy paso a paso."""
+    if not session:
+        return ""
+    def row(label, value):
+        if not value:
+            return ""
+        if isinstance(value, (list, tuple)):
+            items = "".join(f"<li>{escape(str(x))}</li>" for x in value if x)
+            return (f"<p style='margin:6px 0 2px'><b>{label}</b></p>"
+                    f"<ul style='margin:0 0 6px 18px;padding:0'>{items}</ul>")
+        return f"<p style='margin:6px 0 2px'><b>{label}</b> {escape(str(value))}</p>"
+
+    km = session.get("total_km")
+    if isinstance(km, tuple):
+        km_txt = f"{km[0]:g}-{km[1]:g} km" if km[0] != km[1] else f"{km[0]:g} km"
+    else:
+        km_txt = "—"
+    return (
+        f"<div style='border:1px solid #E3E8E3;border-radius:8px;padding:10px 14px;margin:8px 0'>"
+        f"<h3 style='margin:0 0 4px'>{escape(session.get('title') or '')}</h3>"
+        f"<p style='margin:0 0 6px;color:#555;font-size:13px'>"
+        f"{escape(session.get('summary') or '')} · volumen {escape(km_txt)} · esfuerzo {escape(session.get('rpe') or '—')}</p>"
+        + row("Calentamiento:", session.get("warmup"))
+        + row("Bloque principal:", session.get("main"))
+        + row("Vuelta a la calma:", session.get("cooldown"))
+        + row("Comer/beber:", session.get("fuel"))
+        + row("Qué revisar al acabar:", session.get("checks"))
+        + "</div>"
+    )
+
+
+def _report_html(report):
+    """Informe del día anterior con los números de Strava y Coros."""
+    if not report or not report.get("available"):
+        return ("<h3>Informe de ayer</h3><p style='color:#888'>Sin datos de Strava para ayer "
+                "(o no se pudo consultar).</p>")
+    d = report["day"]
+    rows = "".join(f"<tr><td style='padding:2px 12px 2px 0;color:#666'>{escape(k)}</td>"
+                   f"<td style='padding:2px 0;font-weight:600'>{escape(str(v))}</td></tr>"
+                   for k, v in report.get("numbers", [])[:14])
+    flags = "".join(f"<li>{escape(f)}</li>" for f in report.get("flags", []))
+    verdict = " ".join(escape(v) for v in report.get("verdict", [])[:4])
+    return (
+        f"<h3>Informe de ayer — {d.strftime('%d/%m/%Y')}</h3>"
+        f"<p style='margin:2px 0 6px'><b>Plan:</b> {escape(str(report.get('plan_desc') or '—'))}</p>"
+        + (f"<table style='border-collapse:collapse;font-size:13px'>{rows}</table>" if rows else "")
+        + (f"<p style='margin:8px 0 2px'>{verdict}</p>" if verdict else "")
+        + (f"<ul style='margin:6px 0 0 18px;padding:0;color:#8a2b1e;font-size:13px'>{flags}</ul>" if flags else "")
+    )
+
+
+def _diet_html(diet_plan):
+    """Dieta de mañana: 3 opciones completas o día libre."""
+    if not diet_plan or not diet_plan.get("date"):
+        return ""
+    d = diet_plan["date"]
+    head = f"<h3>Dieta de mañana — {d.strftime('%A %d/%m')}</h3>"
+    if diet_plan["kind"] == "libre":
+        pautas = "".join(f"<li>{escape(p)}</li>" for p in diet_plan["pautas"])
+        return (head + "<p style='margin:2px 0 6px'><b>Fin de semana: dieta libre.</b> "
+                "No hay menú cerrado; solo estas pautas:</p>"
+                f"<ul style='margin:0 0 6px 18px;padding:0'>{pautas}</ul>")
+    if not diet_plan.get("menus"):
+        return head + "<p style='color:#888'>Sin menú calculado para mañana.</p>"
+    out = [head]
+    extra = " · tirada de 26 km o más: hidratos ampliados" if diet_plan.get("big") else ""
+    out.append(f"<p style='margin:2px 0 8px;font-size:13px;color:#555'>Tres opciones completas"
+               f"{esc_(extra)}. Elige una y síguela entera (no mezcles platos de varias).</p>")
+    for i, menu in enumerate(diet_plan["menus"], 1):
+        meals = "".join(f"<li><b>{escape(name)}:</b> {escape(text)}</li>" for name, text in menu["meals"])
+        out.append(
+            f"<div style='margin:8px 0;padding:8px 12px;background:#F7F9F7;border-radius:8px'>"
+            f"<b>{escape(menu['label'])}</b>"
+            f"<ul style='margin:4px 0 4px 18px;padding:0'>{meals}</ul>"
+            f"<span style='font-size:12px;color:#666'>~{menu['kcal']} kcal · "
+            f"proteína {menu['protein']} g · hidratos {menu['carbs']} g · grasa {menu['fat']} g</span>"
+            f"</div>")
+    out.append("<p style='font-size:11px;color:#888'>Medidas caseras con gramos aproximados; "
+               "los valores son orientativos y no tienen en cuenta alergias.</p>")
+    return "".join(out)
+
+
+def _review_html(review):
+    """Revisión semanal del lunes."""
+    if not review:
+        return ""
+    color = {"en plan": "#3F5C46", "flojo": "#B07A2A", "exceso": "#B8402A", "sin datos": "#888"}
+    signals = "".join(f"<li><b>{escape(s[0].upper())}:</b> {escape(s[1])}</li>" for s in review.get("signals", []))
+    actions = "".join(f"<li>{escape(a)}</li>" for a in review.get("actions", []))
+    datos = []
+    if review.get("done_km") is not None:
+        datos.append(f"{review['done_km']:g} km/semana de media (plan ~{review['planned_km']:g})")
+    if review.get("runs_mean") is not None:
+        datos.append(f"{review['runs_mean']:g} salidas/semana")
+    if review.get("strength_mean") is not None:
+        datos.append(f"{review['strength_mean']:g} de fuerza/semana")
+    return (
+        "<h3>Revisión semanal (lunes)</h3>"
+        f"<p style='margin:2px 0 6px;border-left:3px solid {color.get(review.get('status'), '#888')};padding-left:8px'>"
+        f"<b>{escape(str(review.get('status', '')).capitalize())}</b>"
+        + (f" · cumplimiento {review['score']}%" if review.get("score") is not None else "")
+        + (f"<br><span style='font-size:13px;color:#555'>{escape('; '.join(datos))}</span>" if datos else "")
+        + "</p>"
+        + (f"<ul style='margin:4px 0 4px 18px;padding:0;font-size:13px'>{signals}</ul>" if signals else "")
+        + (f"<p style='margin:6px 0 2px'><b>Ajustes para esta semana:</b></p>"
+           f"<ul style='margin:0 0 6px 18px;padding:0'>{actions}</ul>" if actions else "")
+    )
+
+
+def esc_(text):
+    return escape(str(text))
+
+
+def build_email_html(today, plan, strava, coros, acts=None):
+    """Correo completo: sesión detallada, informe de ayer, dieta de mañana y revisión."""
+    session = plan.get("session") or {}
+    diet = DIET.get(plan["session_type"], DIET["descanso"])
     coros_html = _coros_html(coros)
 
     # Zonas Karvonen: con la FC reposo de Coros si HR_REST_FROM_COROS y hay dato.
@@ -732,7 +807,18 @@ def build_email_html(today, plan, strava, coros):
     zone_note = "" if hr_rest == HR_REST else f" (recalculadas con tu FC reposo de hoy: {hr_rest})"
 
     nota_html = f"<p><b>⚠️ {escape(plan['nota'])}</b></p>" if plan.get("nota") else ""
-    adherence = assess_adherence(today, strava.get("activities"))
+    activities = acts if acts is not None else strava.get("activities")
+    report = yesterday_report(today, activities, coros)
+    adherence = assess_adherence(today, activities)
+
+    # Revisión semanal: completa los lunes, breve el resto de días.
+    review_html = ""
+    if today.weekday() == 0:
+        review_html = _review_html(weekly_review_for(today, activities, coros))
+
+    # Dieta de mañana
+    diet_plan = meal_plan.tomorrow_diet(today, diet_for, race_dates=tuple(RACES))
+    diet_html = _diet_html(diet_plan)
 
     # Contexto del objetivo: fase, semanas que faltan y ritmo objetivo.
     left = weeks_to_marathon(today)
@@ -743,36 +829,47 @@ def build_email_html(today, plan, strava, coros):
         objetivo = (f"<b>HOY es el día</b>: objetivo {GOAL_MARATHON_TIME} ({GOAL_MARATHON_PACE}). "
                     f"Sal conservador los primeros 10 km.")
     else:
-        objetivo = (f"Objetivo: maratón del 25 abr 2027 en <b>{GOAL_MARATHON_TIME}</b> "
+        objetivo = (f"Objetivo: maratón de Madrid del 25 abr 2027 en <b>{GOAL_MARATHON_TIME}</b> "
                     f"({GOAL_MARATHON_PACE}) · faltan ~{left} semanas.")
-    objetivo_html = (f"<p style='font-size:13px;color:#555'>{objetivo}</p>"
-                     if plan.get("bloque") == "Maratón" or today > date(2027, 1, 24)
-                     else "")
     goal_html = _goal_html(today, strava) if today >= PLAN_START else ""
 
-    return f"""
-    <h2>🏃 Tu arranque del día — {today.strftime('%A %d de %B, %Y')}</h2>
+    diet_today = (f"<p style='font-size:13px;color:#555'>Hoy ({escape(plan['session_type'])}): "
+                  f"{escape(diet['kcal'])} · proteína {escape(diet['prot'])} · "
+                  f"hidratos {escape(diet['carbs'])} · grasa {escape(diet['grasa'])}</p>"
+                  if diet["kcal"] != "—" else
+                  "<p style='font-size:13px;color:#555'>Hoy la dieta es libre (fin de semana).</p>")
 
-    <p><b>Resumen de ayer (Strava):</b> {escape(str(strava['yesterday']))}<br>
-    Volumen de los últimos 7 días: {strava['week_km']} km (carrera + caminatas)</p>
+    return f"""
+    <h2>🏃 Tu día — {today.strftime('%A %d de %B, %Y')}</h2>
+    <p style='font-size:13px;color:#555'>Semana {plan['week_num']} de {PLAN_WEEKS} · {escape(fase)} ·
+    volumen de los últimos 7 días: {strava.get('week_km', '—')} km (carrera + caminatas)</p>
+    <p style='font-size:13px;color:#555'>{objetivo}</p>
+    {goal_html}
 
     {coros_html}
 
-    <h3>Entrenamiento de hoy — Semana {plan['week_num']} · {escape(fase)}</h3>
-    {objetivo_html}
-    {goal_html}
-    <p>{escape(plan['session_desc'])}</p>
-    <h3>Seguimiento del plan</h3>
-    <p><b>Plan de ayer:</b> {escape(adherence['yesterday_plan'])}<br><b>Registrado ayer:</b> {escape(adherence['recorded'])}<br>{escape(adherence['yesterday'])}<br><b>Análisis:</b> {escape(adherence['analysis'])}<br><b>Alternativa orientativa:</b> {escape(adherence['advice'])}</p>
+    <h3>Entrenamiento de hoy</h3>
+    {_session_html(session)}
     {nota_html}
-    <p style="font-size:12px;color:#888;">
+
+    <h3>Seguimiento</h3>
+    <p style='font-size:13px;color:#555'>Resumen de ayer: {escape(str(strava.get('yesterday', '—')))}
+    · Volumen 7 días: {strava.get('week_km', '—')} km</p>
+    {_report_html(report)}
+    <p style='margin:8px 0 2px'><b>Cumplimiento:</b> {esc_(adherence['yesterday'])}</p>
+    <p style='margin:8px 0 2px'><b>Análisis:</b> {esc_(adherence['analysis'])}</p>
+    <p style='margin:2px 0 6px'><b>Recomendación:</b> {esc_(adherence['advice'])}</p>
+
+    {review_html}
+
+    {diet_html}
+    {diet_today}
+    <p style='font-size:12px;color:#888'>
     Zonas de FC (Karvonen, reposo {hr_rest} / máx {HR_MAX}){zone_note}:
     Z1 {zones['Z1']} · Z2 {zones['Z2']} · Z3 {zones['Z3']} · Z4 {zones['Z4']} · Z5 {zones['Z5']}
     </p>
-
-    <h3>Dieta de hoy ({plan['session_type']})</h3>
-    <p>{diet['kcal']} · Proteína {diet['prot']} · Carbohidratos {diet['carbs']} · Grasas {diet['grasa']}</p>
-    <p>Peso de referencia: {WEIGHT_KG} kg</p>
+    <p style='font-size:11px;color:#888'>Peso de referencia: {WEIGHT_KG} kg. No es asesoramiento médico
+    ni nutricional: revisa alergias y necesidades propias.</p>
     """
 
 
@@ -801,7 +898,10 @@ def main():
     print(f"Coros: {'OK — ' + str(coros.get('date')) if coros else 'sin datos (el correo sale solo con Strava)'}")
 
     html = build_email_html(today, plan, strava, coros)
-    subject = f"🏃 Tu arranque del día — {today.strftime('%d %b %Y')}"
+    titular = activity_report.headline(yesterday_report(today, strava.get("activities"), coros))
+    subject = f"🏃 {plan['title']} — {today.strftime('%d %b')}"
+    if titular:
+        subject += f" · {titular}"
 
     # DRY_RUN=1 → imprime el correo en vez de enviarlo (para probar el pipeline
     # entero en local sin Spam ni Gmail). En GitHub Actions no se pone.

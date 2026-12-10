@@ -852,11 +852,31 @@ class TestConstantesCompartidas(unittest.TestCase):
         return m.group(1).strip().split("#")[0].strip()
 
     def test_plan_y_zonas(self):
-        for name in ("PLAN_START", "HR_REST", "HR_MAX", "SLEEP_TARGET_HOURS",
-                     "GOAL_MARATHON", "GOAL_MARATHON_TIME", "GOAL_MARATHON_PACE"):
+        # El plan vive en un único módulo: correo y dashboard lo importan de ahí.
+        for name in ("PLAN_START", "PLAN_WEEKS", "GOAL_MARATHON", "GOAL_MARATHON_TIME",
+                     "GOAL_MARATHON_PACE", "GOAL_MARATHON_TIME_B", "RACES"):
+            with self.subTest(name=name):
+                self.assertIsNotNone(self._const("scripts/training_plan.py", name))
+        for name in ("HR_REST", "HR_MAX", "SLEEP_TARGET_HOURS"):
             with self.subTest(name=name):
                 self.assertEqual(self._const("scripts/daily_brief.py", name),
                                  self._const("scripts/update_dashboard.py", name))
+        # Y ninguno de los dos redefine el plan por su cuenta.
+        for path in ("scripts/daily_brief.py", "scripts/update_dashboard.py"):
+            texto = (ROOT / path).read_text(encoding="utf-8")
+            self.assertNotIn("GOAL_MARATHON = date(", texto)
+            self.assertNotIn("PLAN_WEEKS = 33", texto)
+
+    def test_el_plan_importado_coincide(self):
+        """Lo que usan correo y dashboard es exactamente el plan de training_plan."""
+        from scripts import daily_brief as db
+        from scripts import update_dashboard as ud
+        from scripts import training_plan as tp
+        for modulo in (db, ud):
+            self.assertEqual(modulo.PLAN_START, tp.PLAN_START)
+            self.assertEqual(modulo.PLAN_WEEKS, tp.PLAN_WEEKS)
+            self.assertEqual(modulo.GOAL_MARATHON, tp.GOAL_MARATHON)
+            self.assertEqual(modulo.RACES, tp.RACES)
 
 
 class TestMainEndToEnd(unittest.TestCase):

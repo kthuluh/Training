@@ -7,43 +7,86 @@ from scripts import meal_plan
 from scripts import daily_brief as db
 from scripts import dashboard_stats as stats
 from scripts import update_dashboard as ud
+from scripts.daily_brief import RACES
 from tests.test_dashboard import new_html, raw_activity, marked
 
 
 class DailyMenus(unittest.TestCase):
-    def test_daily_menus_within_approximate_existing_ranges(self):
-        bounds = {'descanso': (2350, 2500, 220, 365), 'facil': (2600, 2800, 220, 365),
-                  'calidad': (2900, 3200, 440, 585), 'larga': (2900, 3200, 440, 585)}
+    def test_three_options_per_day_within_ranges(self):
+        """Tres menús completos al día y cifras dentro de lo previsto por tipo."""
+        bounds = {'descanso': (2250, 2600, 280, 400), 'facil': (2500, 2850, 320, 440),
+                  'fuerza': (2450, 2800, 310, 430), 'calidad': (2750, 3100, 370, 470),
+                  'larga': (2800, 3150, 380, 490)}
         for i in range(14):
             today = date(2026, 11, 2) + timedelta(days=i)
             for kind, (cmin, cmax, carbmin, carbmax) in bounds.items():
                 menus = meal_plan.menus_for(today, kind)
-                self.assertEqual(len(menus), 2)
+                self.assertEqual(len(menus), 3)
+                self.assertEqual(len({m['label'] for m in menus}), 3)
                 for menu in menus:
-                    with self.subTest(day=today, kind=kind, kcal=menu['kcal']):
+                    with self.subTest(day=today, kind=kind, label=menu['label']):
                         self.assertEqual(len(menu['meals']), 5)
-                        self.assertTrue(cmin <= menu['kcal'] <= cmax)
-                        self.assertTrue(carbmin <= menu['carbs'] <= carbmax)
-                        self.assertTrue(117 <= menu['protein'] <= 131)
-                        self.assertTrue(75 <= menu['fat'] <= 95)
+                        self.assertTrue(cmin <= menu['kcal'] <= cmax, menu['kcal'])
+                        self.assertTrue(carbmin <= menu['carbs'] <= carbmax, menu['carbs'])
+                        self.assertTrue(100 <= menu['protein'] <= 190)
+                        self.assertTrue(50 <= menu['fat'] <= 80)
+
+    def test_calories_rise_with_load(self):
+        """Un día de calidad come más que uno de descanso, y la tirada larga más que un rodaje."""
+        d = date(2026, 11, 3)
+        kcal = {k: meal_plan.menus_for(d, k)[0]['kcal']
+                for k in ('descanso', 'facil', 'calidad', 'larga')}
+        self.assertLess(kcal['descanso'], kcal['facil'])
+        self.assertLess(kcal['facil'], kcal['calidad'])
+        self.assertLessEqual(kcal['calidad'], kcal['larga'])
+
+    def test_big_long_run_adds_carbs(self):
+        normal = meal_plan.menus_for(date(2026, 11, 2), 'larga')
+        big = meal_plan.menus_for(date(2026, 11, 2), 'larga', big=True)
+        self.assertGreater(big[0]['carbs'], normal[0]['carbs'])
+        self.assertGreater(big[0]['kcal'], normal[0]['kcal'])
 
     def test_varies_by_day_without_mutating_templates(self):
         base = copy.deepcopy(meal_plan.BASE)
         first = meal_plan.menus_for(date(2026, 11, 2), 'facil')
-        later = meal_plan.menus_for(date(2026, 11, 4), 'facil')
+        later = meal_plan.menus_for(date(2026, 11, 3), 'facil')  # distinto día, distinto orden
         self.assertNotEqual(first, later)
         self.assertEqual(meal_plan.BASE, base)
 
-    def test_dashboard_two_menus_and_no_apple_recommendation(self):
+    def test_weekend_is_free_except_race_or_eve(self):
+        """Sábado y domingo no hay menú; la víspera y el día de carrera sí."""
+        # Fin de semana sin carrera alrededor: 21-22 nov.
+        self.assertEqual(meal_plan.plan_for_day(date(2026, 11, 21), 'descanso')['kind'], 'libre')
+        self.assertEqual(meal_plan.plan_for_day(date(2026, 11, 22), 'larga')['kind'], 'libre')
+        # Entre semana no hay día libre.
+        self.assertNotEqual(meal_plan.plan_for_day(date(2026, 11, 23), 'facil')['kind'], 'libre')
+        # Víspera y día de carrera: menú (y con la pauta de carga).
+        self.assertNotEqual(meal_plan.plan_for_day(date(2027, 4, 24), 'descanso', race_dates=RACES)['kind'], 'libre')
+        self.assertNotEqual(meal_plan.plan_for_day(date(2027, 4, 25), 'maraton', race_dates=RACES)['kind'], 'libre')
+        # La maratón es domingo y aun así tiene su menú completo de 3 opciones.
+        self.assertEqual(len(meal_plan.plan_for_day(date(2027, 4, 25), 'maraton', race_dates=RACES)['menus']), 3)
+
+    def test_dashboard_three_menus_and_no_apple_recommendation(self):
         today = date(2026, 11, 4)
         html = ud.apply_dieta(new_html(), [], None, today, [])
         menu = marked(html, 'DIETA_MENU')
-        self.assertIn(today.isoformat(), menu)
+        self.assertIn('Mañana', menu)
+        self.assertIn(((today + timedelta(days=1)).strftime('%d/%m')), menu)
         self.assertIn('Opción 1', menu)
         self.assertIn('Opción 2', menu)
+        self.assertIn('Opción 3', menu)
         self.assertIn('alergias', menu)
         self.assertNotIn('Apple Salud', str(ud.build_recos([], {}, today)))
         self.assertNotIn('Apple Salud', marked(new_html(), 'RECOS'))
+
+    def test_dashboard_free_weekend_text(self):
+        friday = date(2026, 11, 20)   # sábado 21: fin de semana sin carrera
+        html = ud.apply_dieta(new_html(), [], None, friday, [])
+        menu = marked(html, 'DIETA_MENU')
+        self.assertIn('libre', menu.lower())
+        self.assertIn((friday + timedelta(days=1)).strftime('%d/%m'), menu)
+        self.assertNotIn('Opción 1', menu)
+        self.assertIn('pautas', menu.lower())
 
 
 class PaceAnalysis(unittest.TestCase):
@@ -92,8 +135,9 @@ class PaceAnalysis(unittest.TestCase):
         html = ud.apply_adherence(new_html(), acts, today, [])
         email = db.build_email_html(today, db.get_today_plan(today),
                                     {'yesterday': 'entreno', 'week_km': 8, 'activities': acts}, None)
-        self.assertIn(result['analysis'], marked(html, 'ADHERENCE'))
-        self.assertIn(result['analysis'], email)
+        for bloque in (marked(html, 'ADHERENCE'), email):
+            self.assertIn(result['analysis'], bloque)
+            self.assertIn(result['advice'], bloque)
 
 
 class StravaLapsIntegration(unittest.TestCase):
@@ -126,12 +170,15 @@ class StravaLapsIntegration(unittest.TestCase):
         self.assertNotIn('cumplida', result)
 
     def test_daily_menus_refresh_for_each_date(self):
+        """El menú del dashboard es siempre el de mañana y cambia con el día."""
         d1, d2 = date(2026, 11, 4), date(2026, 11, 5)
+        manana1 = (d1 + timedelta(days=1)).strftime('%d/%m')
+        manana2 = (d2 + timedelta(days=1)).strftime('%d/%m')
         html = ud.apply_dieta(new_html(), [], None, d1, [])
-        self.assertIn(d1.isoformat(), marked(html, 'DIETA_MENU'))
+        self.assertIn(manana1, marked(html, 'DIETA_MENU'))
         html = ud.apply_dieta(html, [], None, d2, [])
-        self.assertIn(d2.isoformat(), marked(html, 'DIETA_MENU'))
-        self.assertNotIn(d1.isoformat(), marked(html, 'DIETA_MENU'))
+        self.assertIn(manana2, marked(html, 'DIETA_MENU'))
+        self.assertNotIn(manana1, marked(html, 'DIETA_MENU'))
 
 
 if __name__ == '__main__':
