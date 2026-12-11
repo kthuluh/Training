@@ -75,7 +75,12 @@ class AdherenceTests(unittest.TestCase):
         html, _ = ud.apply_historial(new_html(), acts, None, d, [])
         self.assertIn('El Tast de la Mitja', marked(html, 'RACES'))
         self.assertIn('identificada por nombre', marked(html, 'RACES'))
-        self.assertEqual(stats.races(acts, year=2026), [])  # no altera PB
+        # La detección lee Strava, no lo modifica: la actividad sigue sin la
+        # etiqueta de carrera, y la entrada queda marcada como inferida.
+        detected = stats.races(acts, year=2026)
+        self.assertEqual([r['name'] for r in detected], ['El Tast de la Mitja (identificada por nombre)'])
+        self.assertTrue(detected[0]['inferred'])
+        self.assertFalse(acts[0]['race'])
 
     def test_rampa_antigua_no_se_califica_de_reciente(self):
         d = date(2026, 11, 4)

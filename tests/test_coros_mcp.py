@@ -40,6 +40,7 @@ import coros_data  # noqa: E402
 import coros_mcp  # noqa: E402
 import daily_brief as db  # noqa: E402
 import get_coros_mcp_token as get_token  # noqa: E402
+import update_dashboard as ud  # noqa: E402
 
 TODAY = date(2026, 9, 18)
 STRAVA = {"yesterday": "Morning Run (Run): 8.2 km, 5:32/km, 40 m desnivel", "week_km": 41.7}
@@ -733,3 +734,58 @@ class TestPasosMCP(unittest.TestCase):
         self.assertEqual(nights[0]['sleep_hours'], 7.5)
         self.assertEqual(token, 'rotado')
         refresh.assert_called_once()
+
+
+class TestFrescuraDeDatos(unittest.TestCase):
+    """El aviso «Datos de Coros no actualizados» debe mirar el último dato real.
+
+    `date` (raíz) es solo la última noche de EvoLab; el MCP oficial completa
+    `sleep_date`, `steps_date` y `days[]` con días posteriores. Medir la
+    frescura por `date` avisaba de datos viejos cuando sí había datos nuevos.
+    """
+
+    HOY = date(2026, 12, 7)
+
+    def data(self, **extra):
+        base = {
+            "generated_at": "2026-12-07T05:10:00+00:00",
+            "date": "2026-12-03",
+            "days": [
+                {"date": "2026-12-03", "resting_hr": 47, "hrv": 44},
+                {"date": "2026-12-06", "steps": 14500, "resting_hr": None},
+            ],
+        }
+        base.update(extra)
+        return base
+
+    def test_ultimo_dia_con_datos_ignora_los_dias_vacios(self):
+        d = self.data()
+        self.assertEqual(coros_data.last_data_date(d), date(2026, 12, 6))
+        self.assertEqual(coros_data.days_behind(d, self.HOY), 1)
+
+    def test_las_fechas_del_overlay_cuentan(self):
+        d = self.data(sleep_date="2026-12-07", steps_date="2026-12-07")
+        self.assertEqual(coros_data.last_data_date(d), date(2026, 12, 7))
+        self.assertEqual(coros_data.days_behind(d, self.HOY), 0)
+
+    def test_sin_datos_no_hay_fecha(self):
+        self.assertIsNone(coros_data.last_data_date({}))
+        self.assertIsNone(coros_data.last_data_date(None))
+        self.assertIsNone(coros_data.days_behind({}, self.HOY))
+
+    def test_el_aviso_no_salta_con_datos_de_ayer(self):
+        items = ud.build_recos([], self.data(), self.HOY)
+        self.assertNotIn("Datos de Coros no actualizados", [i[1] for i in items])
+
+    def test_el_aviso_salta_con_datos_de_hace_una_semana(self):
+        d = self.data(date="2026-11-30", sleep_date="2026-11-30", steps_date="2026-11-30",
+                      days=[{"date": "2026-11-30", "resting_hr": 47}])
+        items = ud.build_recos([], d, self.HOY)
+        avisos = [i for i in items if i[1] == "Datos de Coros no actualizados"]
+        self.assertEqual(len(avisos), 1)
+        self.assertIn("30 nov", avisos[0][2])
+
+    def test_el_aviso_salta_sin_fecha_utilizable(self):
+        d = self.data(date="", days=[])
+        items = ud.build_recos([], d, self.HOY)
+        self.assertIn("Datos de Coros no actualizados", [i[1] for i in items])

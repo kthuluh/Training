@@ -213,13 +213,26 @@ class CoherenciaConDashboard(unittest.TestCase):
         # Las filas de las semanas 14-20 se generan desde el plan; las de 9-13
         # son histórico y no llevan total numérico.
         filas = re.findall(r'<td class="num">~(\d+) km</td>', tabla)
-        # La semana 20 es la Mitja (no lleva total en km).
-        self.assertEqual(len(filas), 6, "una fila por semana 14-19")
+        # La semana 20 es la Mitja y sí lleva su total aproximado (~16 km).
+        self.assertEqual(len(filas), 7, "una fila por semana 14-20")
         for i, valor in enumerate(filas, start=14):
             week = tp.WEEKS[i - tp.FIRST_WEEK]
             esperado = sum(tp.total_km_week(week)) / 2
             with self.subTest(week=i):
                 self.assertAlmostEqual(float(valor), esperado, delta=1.0)
+
+    def test_bloques_2_y_3_comparten_columnas(self):
+        """Bloque 2 y bloque 3 se leen igual: mismas columnas y mismas celdas."""
+        from scripts import update_dashboard as ud
+        for titulo in ("Bloque 2 — Preparación 21K", "Bloque 3 — Preparación maratón"):
+            tabla = self._tabla(titulo)
+            cabecera = re.findall(r'<th>(.*?)</th>', tabla)
+            with self.subTest(tabla=titulo):
+                self.assertEqual(cabecera, list(ud.CABECERAS_PLAN))
+                celdas = [len(re.findall(r'<t[dh][ >]', fila))
+                          for fila in re.findall(r'<tr>(.*?)</tr>', tabla, re.S)]
+                self.assertEqual(set(celdas), {len(ud.CABECERAS_PLAN)},
+                                 f"{titulo}: hay filas con más o menos columnas que la cabecera")
 
     def test_semanas_del_plan_y_de_la_tabla_coinciden(self):
         tabla = self._tabla("Bloque 3 — Preparación maratón")
@@ -245,6 +258,11 @@ class CoherenciaConDashboard(unittest.TestCase):
         out = ud.apply_plan_tables(html, date(2026, 12, 14), notes)
         self.assertIn("~62 km", marked(out, "PLAN_B3"))
         self.assertIn("~33 km", marked(out, "PLAN_B2"))
+        # La cabecera se regenera con las filas: no puede quedarse con menos
+        # columnas (era el bug del bloque 2).
+        for marker in ("PLAN_B2_HEAD", "PLAN_B3_HEAD"):
+            cabecera = marked(out, marker)
+            self.assertEqual(re.findall(r"<th>(.*?)</th>", cabecera), list(ud.CABECERAS_PLAN))
 
 
 class ViabilidadMaraton(unittest.TestCase):

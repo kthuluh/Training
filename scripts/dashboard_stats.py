@@ -18,6 +18,7 @@ si conserva el valor manual que ya había en el HTML.
 from __future__ import annotations
 
 import math
+import re
 from datetime import date, datetime, timedelta
 
 MESES = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"]
@@ -178,6 +179,9 @@ def normalize(raw_activities):
             "avg_hr": _num(a.get("average_heartrate")),
             "laps": a.get("laps") if isinstance(a.get("laps"), list) else None,
             "race": int(_num(a.get("workout_type")) or -1) == 1,
+            # Igual que `race`, pero no se sobrescribe al releer el HTML: sirve
+            # para saber si el Strava de esta ejecución lo trajo marcado.
+            "as_race": int(_num(a.get("workout_type")) or -1) == 1,
             "is_run": stype.lower() in RUN_TYPES,
             "is_walk": stype.lower() in WALK_TYPES,
             "is_foot": stype.lower() in FOOT_TYPES,
@@ -332,20 +336,51 @@ def month_sessions(acts, year):
     return out
 
 
+# Una carrera "por nombre": actividad de carrera con pinta de cursa en el
+# título. Es una inferencia (no toca Strava), así que el dashboard la marca.
+# La lista es deliberadamente amplia: Strava casi nunca marca `workout_type`, y
+# una carrera que no se detecta desaparece del Historial. Para añadir una prueba
+# o una carrera local que no lleve ninguna de estas palabras, amplía RACE_WORDS
+# (o pon su nombre en training_plan.RACES, que ya se usa para el plan).
+RACE_WORDS = (
+    r"tast", r"curs[ae]s?", r"carreras?", r"popular", r"mitja", r"marat[oó]n?",
+    r"mitja\s+marat[oó]", r"media\s+marat[oó]", r"trail", r"cross", r"ultra",
+    r"10\s?k m?", r"21\s?k m?", r"42\s?k m?", r"media\s+marat",
+    r"jean\s+bouin",   # 10K de Barcelona; no lleva ninguna palabra genérica
+)
+RACE_NAME_RE = re.compile(r"\b(?:" + "|".join(RACE_WORDS) + r")\b", re.I)
+
+
+def looks_like_race(a):
+    """¿La actividad parece una carrera por su nombre? (solo carreras con km)."""
+    if not a.get("is_run") or a.get("km", 0) <= 0:
+        return False
+    return bool(RACE_NAME_RE.search(a.get("name") or ""))
+
+
 def races(acts, year=None):
-    """Carreras (workout_type = Race en Strava), de la más reciente a la más antigua."""
+    """Carreras, de la más reciente a la más antigua.
+
+    Incluye las marcadas como carrera en Strava (`workout_type = Race`) y las
+    que se reconocen por el nombre (`looks_like_race`). Cada entrada lleva
+    `inferred` para poder decirlo en la interfaz.
+    """
     out = []
     for a in acts:
-        if not a["race"] or a["km"] <= 0:
+        if a.get("km", 0) <= 0 or not (a.get("race") or looks_like_race(a)):
             continue
         if year is not None and a["date"].year != year:
             continue
+        name = a["name"] or "Carrera"
+        if not a.get("race"):
+            name += " (identificada por nombre)"
         out.append({
-            "name": a["name"] or "Carrera",
+            "name": name,
             "date": a["date"],
             "km": a["km"],
             "time_s": a["moving_time"] or None,
             "type": a["type"],
+            "inferred": not a.get("race"),
         })
     out.sort(key=lambda r: r["date"], reverse=True)
     return out

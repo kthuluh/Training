@@ -202,6 +202,39 @@ def generated_at(data: dict | None) -> datetime | None:
         return None
 
 
+DATA_KEYS = ("resting_hr", "hrv", "sleep_hours", "load_ratio", "steps")
+
+
+def last_data_date(data: dict | None) -> date | None:
+    """Último día que tiene algún dato útil de Coros (no la fecha de cabecera).
+
+    `date` (raíz) es la fecha de la última noche con FC/HRV/sueño que devolvió
+    EvoLab; `sleep_date`/`steps_date` las completa el overlay del MCP oficial.
+    Pero un día puede existir en `days[]` con pasos y sin FC, y entonces la
+    fecha de cabecera se queda atrás y parece que Coros no se ha actualizado
+    cuando sí lo ha hecho. Se toma el máximo de todas las fuentes, y además se
+    ignoran los días presentes pero con todas las métricas vacías.
+    """
+    if not isinstance(data, dict):
+        return None
+    candidatos = [data.get("date"), data.get("sleep_date"), data.get("steps_date")]
+    for d in data.get("days") or []:
+        if not isinstance(d, dict):
+            continue
+        if any(d.get(k) is not None for k in DATA_KEYS):
+            candidatos.append(d.get("date"))
+    fechas = [f for f in (_to_date(c) for c in candidatos) if f is not None]
+    return max(fechas) if fechas else None
+
+
+def days_behind(data: dict | None, today: date | None = None) -> int | None:
+    """Cuántos días han pasado desde el último dato (0 = de hoy); None si no hay."""
+    ultimo = last_data_date(data)
+    if ultimo is None:
+        return None
+    return ((today or date.today()) - ultimo).days
+
+
 def is_stale(data: dict | None, now: datetime | None = None, hours: float = STALE_AFTER_H) -> bool:
     ts = generated_at(data)
     if ts is None:
