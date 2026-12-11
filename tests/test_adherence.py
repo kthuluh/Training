@@ -29,8 +29,12 @@ class AdherenceTests(unittest.TestCase):
         self.assertIn('no confirma por sí sola', out['yesterday'])
 
     def test_rodaje_o_descanso_no_se_marca_como_faltado(self):
+        # Jueves 5-nov: el plan histórico pedía "4 km muy suaves o descanso".
         out = db.assess_adherence(date(2026, 11, 6), [])
-        self.assertIn("rodaje opcional", out["yesterday"])
+        self.assertIn("Post-carrera", out["yesterday_plan"])
+        # Día flexible: no hacer nada es una de las opciones previstas.
+        self.assertIn("coincide con la opción de descanso", out["yesterday"])
+        self.assertNotIn("no aparece la carrera prevista", out["yesterday"])
         self.assertNotIn("sesión perdida", out["advice"])
 
     def test_coros_desactualizado_no_produce_consejo_de_carga(self):

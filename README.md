@@ -1,8 +1,11 @@
 # Correo diario de entrenamiento + dieta (Kthuluh)
 
 Envía cada mañana, desde GitHub Actions (en la nube, no necesita tu compu
-encendida), un correo con: resumen de ayer (Strava), el entrenamiento de
-hoy según tu plan de 10K/21K/maratón, y la dieta del día. Y actualiza el dashboard.
+encendida), un correo con: el **informe detallado de ayer** (Strava + Coros,
+comparado con lo que pedía el plan), la **sesión de hoy paso a paso**
+(calentamiento, bloques, fuerza, vuelta a la calma, qué comer y qué revisar), la
+**dieta de mañana** con tres opciones completas y, los lunes, la **revisión
+semanal**. Y actualiza el dashboard.
 
 **Dos fuentes de datos:**
 
@@ -317,11 +320,43 @@ el log de Actions te dice exactamente en qué paso.
 
 ## 6. Si algo cambia en tu plan
 
-Todo el plan de entrenamiento (semana por semana) y la dieta están en
-`scripts/daily_brief.py`, en las listas `WEEKS` y `DIET` al principio del
-archivo. Las carreras y las excepciones por fecha están en `RACES` y en
-`get_today_plan`; la tabla de entrenamiento del dashboard se edita también en
-`dashboard/dashboard-kthuluh.html`.
+El plan vive en **un solo sitio**: `scripts/training_plan.py`.
+
+| Qué | Dónde |
+|---|---|
+| Fechas y objetivos (`PLAN_START`, `GOAL_MARATHON`, ritmos) | `training_plan.py`, arriba |
+| Calendario día a día de las semanas 14–33 | `training_plan.py` (`WEEKS`) |
+| Semanas 1–13 (ya hechas, resumen) | `training_plan.py` (`WEEKS_HISTORICO`) |
+| Programas de fuerza de casa | `training_plan.py` (`FUERZA_A`, `FUERZA_B`, `FUERZA_SUAVE`, `FUERZA_MANTENIMIENTO`) |
+| Carreras y días especiales | `training_plan.py` (`RACES`, `SPECIAL`) |
+| Pautas de dieta por tipo de día | `daily_brief.py` (`DIET`) y `meal_plan.py` (menús) |
+| Tablas del plan en el dashboard | se generan desde el plan (`AUTO:PLAN_B2`, `AUTO:PLAN_B3`) |
+
+El correo y el dashboard **importan** ese módulo: no hay copias del plan. Si
+cambias un ritmo, una semana o una carrera, cambia en el correo, en la tabla del
+dashboard y en la revisión semanal a la vez (hay tests que lo comprueban).
+
+Cada sesión del calendario detallado es un dict con `title`, `summary`,
+`warmup`, `main` (lista de pasos), `cooldown`, `fuel`, `checks`, `total_km`,
+`rpe` y, si toca, `strength` (bloques de fuerza con series, descanso y pista
+técnica). El correo pinta esos campos tal cual: lo que se lee es lo que hay que
+hacer, sin interpretar nada.
+
+**Semana tipo (semanas 14–33):**
+
+| Día | Sesión |
+|---|---|
+| Lunes | Rodaje fácil Z2 |
+| **Martes** | **Fuerza A — pierna y cadera (40 min)** |
+| Miércoles | Calidad (series, tempo o ritmo específico) |
+| Jueves | Rodaje fácil Z2 |
+| **Viernes** | **Fuerza B — cadena posterior y core (40 min)** |
+| Sábado | Descanso (o trote muy corto opcional) |
+| Domingo | Tirada larga o carrera |
+
+La fuerza es en casa con **mancuernas y bandas elásticas**, 35–45 min, y baja a
+una sesión de mantenimiento (25 min) en descargas, semanas de carrera y
+afinado. No cuenta en los km: es carga aparte y va antes de subir volumen.
 
 **Calendario (33 semanas, del 7 sep 2026 al 25 abr 2027):**
 
@@ -331,9 +366,9 @@ archivo. Las carreras y las excepciones por fecha están en `RACES` y en
 | 9–20 | 21K | Mitja de Granollers, 24 ene 2027, 1:40:00 |
 | 21–33 | Maratón | **Maratón, 25 abr 2027, 3:30:00 (4:58/km)** |
 
-El bloque de maratón se reparte en desarrollo (21–25), pico (26–30, ~51–63
-km/sem con la tirada de 30–32 km en la semana 30) y afinado (31–33), con
-descargas en las semanas 21 (tras la Mitja), 25 y 28. La progresión está
+El bloque de maratón se reparte en recuperación (21, tras la Mitja), desarrollo
+(22–24), pico (26–27 y 29–30, hasta ~62 km/sem con la tirada de 30–32 km en la
+semana 30) y afinado (31–33), con descargas en las semanas 25 y 28. La progresión está
 testeada: ninguna semana supera en más de un 20 % el máximo de las cuatro
 anteriores. Las semanas 34–35 son de recuperación
 postmaratón (pauta de dieta `postmaraton`). Las carreras usan la pauta de
@@ -525,17 +560,62 @@ scripts/dashboard_stats.py cálculos puros del dashboard (semanal, mensual,
                            tendencias, carreras, zonas Karvonen…) — testeable
 scripts/marathon_goal.py   viabilidad del objetivo 3:30 (Riegel), compartido
                            por el correo y el dashboard
+scripts/training_plan.py   EL PLAN: calendario día a día (14-33), ritmos,
+                           fuerza de casa y carreras
+scripts/meal_plan.py       3 menús por día, medidas caseras, fin de semana libre
+scripts/activity_report.py informe del día anterior (Strava + Coros vs. plan)
+scripts/weekly_review.py   revisión del lunes: cumplimiento y ajustes
 scripts/daily_brief.py     plan + dieta + Strava + Coros → correo
 scripts/update_dashboard.py  reescribe los bloques AUTO: del HTML (todas las pestañas)
 dashboard/dashboard-kthuluh.html  tu panel (GitHub Pages)
 tests/test_dashboard.py    tests del dashboard (fixtures, sin red)
 tests/test_coros_mcp.py    tests del sueño oficial (fixtures, sin red)
+tests/test_activity_report.py  tests del informe diario y la revisión semanal
+tests/test_plan_races.py   tests del plan, progresión y tablas del dashboard
 .github/workflows/tests.yml  corre esos tests en cada push y PR
 package.json / .npmrc      dependencias de JSR para Node
 requirements.txt           requests, para Strava
 ```
 
 ### Seguimiento diario y carreras
+
+El correo y la pestaña Seguimiento tienen dos capas:
+
+1. **Informe del día anterior** (`scripts/activity_report.py`): qué pedía el
+   plan, qué se registró y todos los números disponibles. De Strava, ritmo medio
+   y ritmo en movimiento (distintos si hubo paradas), desnivel, FC media y
+   máxima, cadencia, tiempo parado, vueltas con su ritmo y FC, mejor y peor
+   kilómetro, y **deriva cardiaca** (cuánto sube la FC entre la primera y la
+   segunda mitad). De Coros, FC reposo del día, HRV frente a su baseline, sueño,
+   carga a 7/28 días y su ratio.
+2. **Cumplimiento** (`assess_adherence`): compara la sesión prevista con lo
+   registrado (distancia, vueltas compatibles con las series, FC frente al techo
+   de Z2) y propone una alternativa orientativa. Nunca cambia el plan solo.
+
+Los avisos son concretos: ritmo más rápido o más lento que el rango objetivo,
+paradas largas, deriva cardiaca, series incompletas, sueño corto o ratio de
+carga fuera de rango.
+
+### Revisión semanal (lunes)
+
+`scripts/weekly_review.py` compara lo planificado con lo registrado en las
+**cuatro semanas completas anteriores** y devuelve un estado (*en plan*,
+*flojo*, *exceso*, *sin datos*), un porcentaje de cumplimiento y ajustes
+concretos para la semana que empieza. Los topes son deliberadamente
+conservadores:
+
+* el volumen nunca sube más de un **10 %** sobre la media reciente;
+* si el cumplimiento baja del 80 %, **no se compensa** duplicando semanas;
+* si la FC reposo sube ≥5 ppm sobre su baseline, la HRV cae >10 % o el ratio de
+  carga pasa de 1,3, se propone cambiar la calidad por un rodaje Z2 suave;
+* con menos de 6,5 h de sueño no se sube volumen;
+* por debajo de una sesión de fuerza semanal, se avisa (es la palanca más
+  barata contra las lesiones).
+
+Se publica en el correo del lunes y en la pestaña «Revisión semanal» del
+dashboard. No sustituye a un entrenador: es un semáforo con reglas explícitas.
+
+### Antiguo resumen de seguimiento
 
 El correo y la pestaña Seguimiento comparan el tipo de sesión prevista ayer
 con todo lo registrado en Strava. Si el plan indica distancia, la muestra junto
@@ -556,8 +636,25 @@ usan las últimas cuatro semanas completas, no el máximo del trimestre.
 
 ### Menús diarios y análisis de ritmos
 
-La pestaña Dieta muestra dos menús completos en función del tipo de sesión
-prevista. Los alimentos, pesos, calorías y macros son estimaciones genéricas,
+La pestaña Dieta y el correo muestran la dieta de **mañana** (no la de hoy):
+tres opciones completas, cada una con desayuno, media mañana, comida, merienda
+y cena, y sus macros. Las opciones son tres estilos fijos para que se pueda
+improvisar poco: *de toda la vida* (avena, pollo con arroz, salmón con patata),
+*tuppers y nevera* (tostadas con huevo, lentejas, tortilla) y *rápida, sin
+cocinar mucho* (yogur con avena, pasta con atún, boniato con sardinas). Se elige
+una entera; no se mezclan platos de opciones distintas.
+
+**Sábado y domingo no hay menú**: dieta libre con cuatro pautas (tres comidas y
+algún tentempié, hidratos en la principal, proteína en cada comida, alcohol
+poco y nunca la víspera de una tirada). La excepción son el día de carrera y el
+día anterior, que sí llevan menú (pauta de tirada larga o de maratón).
+
+Los alimentos, pesos, calorías y macros son estimaciones genéricas, calculadas
+con 4/4/9 kcal por gramo; las raciones dependen de preparación, marcas y
+necesidades reales. Arroz, patata, lentejas, pollo y salmón se pesan cocinados;
+avena en seco y fruta sin piel. La aplicación no conoce alergias, restricciones
+ni objetivos médicos: adapta los ejemplos con un profesional cuando
+corresponda. Si cambias la sesión, ajusta también la ingesta. Los alimentos, pesos, calorías y macros son estimaciones genéricas,
 calculadas con 4/4/9 kcal por gramo; las raciones dependen de preparación,
 marcas y necesidades reales. Arroz, patata, lentejas, pollo y salmón se pesan
 cocinados; avena en seco y fruta sin piel. La aplicación no conoce alergias,

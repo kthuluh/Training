@@ -6,6 +6,8 @@ from pathlib import Path
 from scripts import daily_brief as db
 from scripts import meal_plan
 from scripts import marathon_goal as mg
+from scripts import training_plan as tp
+from scripts import dashboard_stats as stats
 
 
 class RacePlanTests(unittest.TestCase):
@@ -13,18 +15,21 @@ class RacePlanTests(unittest.TestCase):
         for day, name, diet_kind in [(date(2026, 11, 8), "Bombers", "larga"),
                                      (date(2026, 11, 29), "Jean Bouin", "larga"),
                                      (date(2027, 1, 24), "Granollers", "larga"),
-                                     (date(2027, 4, 25), "MARATÓN", "maraton")]:
+                                     (date(2027, 4, 25), "Maratón de Madrid", "maraton")]:
             with self.subTest(day=day):
                 plan = db.get_today_plan(day)
                 self.assertIn(name, plan['session_desc'])
                 self.assertEqual(plan['session_type'], diet_kind)
                 html = db.build_email_html(day, plan, {'yesterday': '—', 'week_km': 0}, None)
                 self.assertIn(name, html)
-                self.assertIn(db.DIET[diet_kind]['kcal'], html)
+                # La sesión del día lleva su calentamiento y su bloque principal.
+                self.assertIn(plan["session"]["warmup"], html)
+                self.assertIn(plan["session"]["title"], html)
 
     def test_extended_plan(self):
-        # 33 semanas: 8 de 10K + 12 de 21K + 13 de maratón.
-        self.assertEqual(len(db.WEEKS), 33)
+        # 33 semanas: 1-13 resumidas (ya realizadas) y 14-33 día a día.
+        self.assertEqual(len(db.WEEKS_HISTORICO) + len(db.WEEKS), tp.PLAN_WEEKS)
+        self.assertEqual(len(db._all_weeks()), tp.PLAN_WEEKS)
         self.assertEqual(db.get_today_plan(date(2027, 1, 10))["week_num"], 18)
         self.assertEqual(db.get_today_plan(date(2027, 1, 17))["week_num"], 19)
         self.assertEqual(db.get_today_plan(date(2027, 1, 24))["week_num"], 20)
@@ -33,16 +38,22 @@ class RacePlanTests(unittest.TestCase):
         self.assertNotIn("Granollers", db.get_today_plan(date(2027, 1, 10))["session_desc"])
         self.assertIn("Plan completado", db.get_today_plan(date(2027, 5, 20))["session_desc"])
 
-    def test_recuperacion_y_plan_original(self):
+    def test_recuperacion_y_detalle(self):
+        # Los días posteriores a las carreras son de descanso.
         for day in (date(2026, 11, 11), date(2026, 12, 2)):
             self.assertEqual(db.get_today_plan(day)['session_type'], 'descanso')
-        self.assertEqual(db.get_today_plan(date(2026, 12, 13))['session_desc'], '11 km')
-        self.assertEqual(db.get_today_plan(date(2026, 11, 5))['session_type'], 'facil')
+        # Desde la semana 14 el plan es día a día: la tirada del 13 dic es 12 km.
+        self.assertIn('12 km', db.get_today_plan(date(2026, 12, 13))['session_desc'])
+        # Y el detalle completo existe (no solo el titular).
+        sesion = db.get_today_plan(date(2026, 12, 13))['session']
+        self.assertTrue(sesion['warmup'])
+        self.assertTrue(sesion['main'])
+        self.assertTrue(sesion['checks'])
 
     def test_bloque_maraton_y_fases(self):
-        casos = {21: ("Maratón", "Desarrollo maratón"), 25: ("Maratón", "Desarrollo maratón"),
-                 26: ("Maratón", "Pico maratón"), 30: ("Maratón", "Pico maratón"),
-                 31: ("Maratón", "Afinado maratón"), 33: ("Maratón", "Afinado maratón")}
+        casos = {21: ("Maratón", "Maratón (recuperación)"), 25: ("Maratón", "Maratón (descarga)"),
+                 26: ("Maratón", "Maratón (pico)"), 30: ("Maratón", "Maratón (pico)"),
+                 31: ("Maratón", "Maratón (afinado)"), 33: ("Maratón", "Maratón (carrera)")}
         lunes = {21: date(2027, 1, 25), 25: date(2027, 2, 22), 26: date(2027, 3, 1),
                  30: date(2027, 3, 29), 31: date(2027, 4, 5), 33: date(2027, 4, 19)}
         for week, (bloque, fase) in casos.items():
@@ -57,6 +68,7 @@ class RacePlanTests(unittest.TestCase):
         sabado = db.get_today_plan(date(2027, 4, 24))
         self.assertEqual(sabado["session_type"], "descanso")
         self.assertIn("nada de trote", sabado["session_desc"].lower())
+        self.assertEqual(len(sabado["session"]["main"]), 1)
         domingo = db.get_today_plan(date(2027, 4, 25))
         self.assertEqual(domingo["session_type"], "maraton")
         self.assertIn("3:30:00", domingo["session_desc"])
@@ -70,7 +82,8 @@ class RacePlanTests(unittest.TestCase):
         html = db.build_email_html(date(2027, 4, 25), db.get_today_plan(date(2027, 4, 25)),
                                    {"yesterday": "—", "week_km": 0}, None)
         self.assertIn("HOY es el día", html)
-        self.assertIn(db.DIET["maraton"]["kcal"], html)
+        self.assertIn("Maratón de Madrid", html)
+        self.assertIn("42,195", html)
 
     def test_menus_ampliados_para_tiradas_largas_largas(self):
         self.assertTrue(meal_plan.big_long_run("30-32 km Z2 (5:25-5:40/km), últimos 6 km a 5:05/km"))
@@ -109,68 +122,129 @@ class ProgresionMaraton(unittest.TestCase):
     """El bloque de maratón sube en escalones, no en saltos."""
 
     def volumenes(self):
-        out = {}
-        for i, week in enumerate(db.WEEKS[20:], start=21):
-            out[i] = (_km_estimados(week.get("facil")) * 2 + _km_estimados(week.get("calidad"))
-                      + _km_estimados(week.get("larga")))
-        return out
+        return {w["week_num"]: tp.total_km_week(w) for w in tp.WEEKS}
+
+    @staticmethod
+    def mid(rango):
+        return sum(rango) / 2
 
     def test_sin_picos_frente_a_la_media_movil(self):
-        """Ninguna semana puede superar en >20 % el máximo de las 4 anteriores.
+        """Ninguna semana de carga supera en >20 % el máximo de las 4 anteriores.
 
-        Tras una descarga el salto respecto a la semana previa es grande a
-        propósito, pero no debe ser un pico nuevo: se compara con la ventana.
+        Las descargas suben el salto respecto a la semana previa a propósito,
+        por eso se compara con la ventana, no con la semana anterior.
         """
-        vol = self.volumenes()
-        for week in range(25, 31):          # 25-30: semanas de carga
+        vol = {n: self.mid(r) for n, r in self.volumenes().items()}
+        for week in range(24, 33):
+            if tp.WEEKS[week - tp.FIRST_WEEK]["fase"].startswith("Maratón (descarga"):
+                continue          # las descargas no son picos, son respiro
             previas = [vol[j] for j in range(week - 4, week) if j in vol]
-            with self.subTest(week=week, km=vol[week]):
+            with self.subTest(week=week, km=round(vol[week], 1)):
                 self.assertLessEqual((vol[week] - max(previas)) / max(previas), 0.20)
 
     def test_pico_descargas_y_afinado(self):
-        vol = self.volumenes()
-        self.assertAlmostEqual(max(vol.values()), vol[30], delta=0.1)   # la semana más larga
+        """Una sola semana pico (la 30), descargas antes y afinado al final."""
+        vol = {n: self.mid(r) for n, r in self.volumenes().items()}
+        pico = max(vol, key=vol.get)
+        self.assertEqual(pico, 30, vol)
         self.assertGreaterEqual(vol[30], 60)
-        for descarga in (21, 25, 28):
-            self.assertLess(vol[descarga], vol[descarga + 1])
+        # Descargas: menos km que la semana anterior y que la siguiente.
+        for descarga in (17, 25, 28):
+            with self.subTest(week=descarga):
+                self.assertLess(vol[descarga], vol[descarga - 1])
+                self.assertLess(vol[descarga], vol[descarga + 1])
+        # Afinado: de la 30 a la 32 baja cada semana.
         self.assertLess(vol[31], vol[30])
         self.assertLess(vol[32], vol[31])
+        self.assertLess(vol[32], 32)
 
     def test_una_sola_tirada_de_30_o_mas(self):
-        largas = [w.get("larga") or "" for w in db.WEEKS[20:]]
+        largas = [w["sessions"][6]["summary"] for w in tp.WEEKS]
         con_30 = [x for x in largas if re.search(r"\b3\d\s*(?:[-–]\s*\d+)?\s*km", x)]
         self.assertEqual(len(con_30), 1, con_30)
+        self.assertIn("30-32 km", con_30[0])
+
+    def test_dos_fuerzas_por_semana(self):
+        """La fuerza es parte del plan: martes y viernes, no un extra opcional."""
+        for week in tp.WEEKS:
+            with self.subTest(week=week["week_num"]):
+                kinds = [s["kind"] for s in week["sessions"].values()]
+                self.assertEqual(kinds.count("fuerza"), 2)
+                self.assertEqual(week["sessions"][1]["kind"], "fuerza")   # martes
+                self.assertEqual(week["sessions"][4]["kind"], "fuerza")   # viernes
+                for dia in (1, 4):
+                    sesion = week["sessions"][dia]
+                    self.assertTrue(sesion["strength"]["bloques"])
+                    self.assertGreaterEqual(sesion["strength"]["duracion_min"], 20)
+
+    def test_cuatro_carreras_por_semana(self):
+        for week in tp.WEEKS:
+            if week["week_num"] == 33:      # semana de la maratón
+                continue
+            carreras = [s for s in week["sessions"].values()
+                        if s["kind"] in ("facil", "calidad", "larga", "carrera")]
+            with self.subTest(week=week["week_num"]):
+                self.assertLessEqual(len(carreras), 4)
+                # Semanas de recuperación (tras una carrera) llevan 3; el resto, 4.
+                self.assertGreaterEqual(len(carreras), 3)
 
 
 class CoherenciaConDashboard(unittest.TestCase):
     """Los km de la tabla del dashboard y los del plan tienen que cuadrar."""
 
-    def test_totales_semanales_de_la_tabla(self):
+    def _tabla(self, titulo):
         html = (Path(__file__).resolve().parent.parent / "dashboard" /
                 "dashboard-kthuluh.html").read_text(encoding="utf-8")
-        tabla = html[html.index("Bloque 3 — Preparación maratón"):]
-        tabla = tabla[:tabla.index("</table>")]
+        tabla = html[html.index(titulo):]
+        return tabla[:tabla.index("</table>")]
+
+    def test_totales_semanales_de_la_tabla(self):
+        tabla = self._tabla("Bloque 3 — Preparación maratón")
         filas = re.findall(r'<td class="num">~(\d+) km</td>', tabla)
         self.assertEqual(len(filas), 12, "una fila por semana 21-32")
-        plan = ProgresionMaraton().volumenes()
         for i, valor in enumerate(filas, start=21):
+            week = tp.WEEKS[i - tp.FIRST_WEEK]
+            esperado = sum(tp.total_km_week(week)) / 2
             with self.subTest(week=i):
-                self.assertAlmostEqual(float(valor), round(plan[i]), delta=3)
+                self.assertAlmostEqual(float(valor), esperado, delta=1.0)
+
+    def test_tabla_del_bloque_2(self):
+        tabla = self._tabla("Bloque 2 — Preparación 21K")
+        # Las filas de las semanas 14-20 se generan desde el plan; las de 9-13
+        # son histórico y no llevan total numérico.
+        filas = re.findall(r'<td class="num">~(\d+) km</td>', tabla)
+        # La semana 20 es la Mitja (no lleva total en km).
+        self.assertEqual(len(filas), 6, "una fila por semana 14-19")
+        for i, valor in enumerate(filas, start=14):
+            week = tp.WEEKS[i - tp.FIRST_WEEK]
+            esperado = sum(tp.total_km_week(week)) / 2
+            with self.subTest(week=i):
+                self.assertAlmostEqual(float(valor), esperado, delta=1.0)
 
     def test_semanas_del_plan_y_de_la_tabla_coinciden(self):
-        html = (Path(__file__).resolve().parent.parent / "dashboard" /
-                "dashboard-kthuluh.html").read_text(encoding="utf-8")
-        tabla = html[html.index("Bloque 3 — Preparación maratón"):]
-        tabla = tabla[:tabla.index("</table>")]
-        for i, week in enumerate(db.WEEKS[20:32], start=21):
-            calidad = week.get("calidad") or ""
-            if not calidad:
-                continue
+        tabla = self._tabla("Bloque 3 — Preparación maratón")
+        for week in tp.WEEKS[7:]:
+            calidad = week["sessions"][2].get("summary") or ""
+            if not calidad or week["sessions"][2]["kind"] != "calidad":
+                continue          # sin sesión de calidad no hay ritmo que cuadrar
             ritmos = set(re.findall(r"\d:\d{2}", calidad))
-            with self.subTest(week=i):
+            with self.subTest(week=week["week_num"]):
                 for ritmo in ritmos:
-                    self.assertIn(ritmo.replace(":", ":"), tabla.replace("–", "-"),
-                                  f"la semana {i} del plan no coincide con la tabla")
+                    self.assertIn(ritmo, tabla.replace("–", "-"),
+                                  f"la semana {week['week_num']} del plan no coincide con la tabla")
+
+    def test_tablas_se_generan_desde_el_plan(self):
+        """`apply_plan_tables` rellena los marcadores con lo que dice el plan."""
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+        from tests.test_dashboard import new_html, marked
+        from scripts import update_dashboard as ud
+        html = new_html()
+        html = html.replace("<!--AUTO:PLAN_B3-->", "<!--AUTO:PLAN_B3-->")
+        notes = []
+        out = ud.apply_plan_tables(html, date(2026, 12, 14), notes)
+        self.assertIn("~62 km", marked(out, "PLAN_B3"))
+        self.assertIn("~33 km", marked(out, "PLAN_B2"))
 
 
 class ViabilidadMaraton(unittest.TestCase):
