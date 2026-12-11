@@ -648,10 +648,25 @@ Se considera carrera:
    21K, trail, cross, ultra, Tast, Jean Bouin…), que sale marcada como
    **inferida por el nombre**.
 
+Y no cuenta como carrera, aunque lleve la distancia:
+
+* el nombre automático de Strava para un rodaje: «Carrera de mañana»,
+  «Carrera de tarde», «Carrera de noche», `Morning Run`… (`AUTO_RUN_NAMES`);
+* un entrenamiento con nombre de distancia o intensidad: «10K Z2», «Mitja de
+  Granollers simulada», «Trail en rodaje suave» (`TRAINING_WORDS`: Z1–Z5,
+  rodaje, trote, series, tempo, progresivo, cuestas, test, simulada…).
+
 Para que una carrera local con nombre raro no se quede fuera, añade su palabra a
 `RACE_WORDS` (o su nombre a `training_plan.RACES`, que ya alimenta el plan).
 La inferencia no modifica Strava ni cuenta para las mejores marcas personales:
 si no está marcada como carrera, no se inventan resultados.
+
+La tabla del plan (pestaña Entrenamiento) se genera hasta la **última semana
+del plan**, que es la de la maratón (semana 33, del 19 al 25 de abril). El
+bloque 3 no termina el 18 de abril: la fila de la semana 33 lleva la carrera,
+con su total de ~59 km (42,195 de la maratón). Un test comprueba que las semanas
+de la tabla son consecutivas y llegan hasta `PLAN_WEEKS`, para que la tabla no
+pueda volver a quedarse una semana corta.
 
 Además, las carreras detectadas se guardan en el propio HTML (marcador
 `RACE_LOG`, un `<script type="application/json">` que no se pinta) y en cada

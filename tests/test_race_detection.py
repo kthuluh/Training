@@ -9,7 +9,7 @@ from datetime import date, timedelta
 
 from scripts import dashboard_stats as stats
 from scripts import update_dashboard as ud
-from tests.test_dashboard import raw_activity, new_html, marked
+from tests.test_dashboard import raw_activity, new_html, marked, clean_html
 
 
 class TestRacesByName(unittest.TestCase):
@@ -26,7 +26,7 @@ class TestRacesByName(unittest.TestCase):
             raw_activity(date(2026, 10, 25), 0, 50, name='Cursa sin distancia'),
         ]
         acts = stats.normalize(raw)
-        html, _ = ud.apply_historial(new_html(), acts, None, today, [])
+        html, _ = ud.apply_historial(clean_html(), acts, None, today, [])
         races = marked(html, 'RACES')
         self.assertIn('El Tast de la Mitja (identificada por nombre)', races)
         self.assertIn('CURSA Bombers (identificada por nombre)', races)
@@ -60,20 +60,39 @@ class TestRacesByName(unittest.TestCase):
         acts = stats.normalize(raw)
         self.assertEqual(stats.races(acts), [])
 
+    def test_nombres_automaticos_de_strava_no_son_carreras(self):
+        """«Carrera de mañana/tarde/noche» es como Strava llama a un rodaje."""
+        nombres = ['Carrera de mañana', 'Carrera de tarde', 'Carrera de noche',
+                   'Carrera de la mañana', 'Morning Run', 'Evening Run', 'Run',
+                   '10K Z2', '10K Z2 progresivo', 'Mitja de Granollers simulada',
+                   'Trail en rodaje suave']
+        for nombre in nombres:
+            with self.subTest(nombre=nombre):
+                self.assertIsNone(stats.as_race_name(nombre))
+                self.assertFalse(stats.looks_like_race(
+                    {'is_run': True, 'km': 10.0, 'name': nombre}))
+
+    def test_los_nombres_reales_de_carrera_si_pasan(self):
+        for nombre in ['Carrera de la Dona', 'Cursa Bombers', 'El Tast de la Mitja',
+                       'Mitja de Granollers', 'Marató de Barcelona', 'Jean Bouin',
+                       '10 k de la Merce', 'Trail de Collserola', 'Carrera popular']:
+            with self.subTest(nombre=nombre):
+                self.assertEqual(stats.as_race_name(nombre), nombre)
+
     def test_ventana_de_12_meses_no_el_ano_natural(self):
         """Una cursa de diciembre no desaparece del Historial el 1 de enero."""
         raw = [raw_activity(date(2025, 12, 31), 10, 50, name='Cursa de Sant Silvestre')]
         acts = stats.normalize(raw)
         self.assertEqual([r['date'] for r in stats.races(acts)], [date(2025, 12, 31)])
-        html, _ = ud.apply_historial(new_html(), acts, None, date(2026, 1, 12), [])
+        html, _ = ud.apply_historial(clean_html(), acts, None, date(2026, 1, 12), [])
         self.assertIn('Cursa de Sant Silvestre', marked(html, 'RACES'))
         # Pasados 12 meses, se cae de la ventana (sigue en la memoria del HTML).
-        html, _ = ud.apply_historial(new_html(), acts, None, date(2027, 1, 12), [])
+        html, _ = ud.apply_historial(clean_html(), acts, None, date(2027, 1, 12), [])
         self.assertNotIn('Cursa de Sant Silvestre', marked(html, 'RACES'))
 
     def test_actividad_con_nombre_peligroso_se_escapa(self):
         raw = [raw_activity(date(2026, 11, 1), 10, 50, name='Cursa <script>alert(1)</script>')]
-        html, _ = ud.apply_historial(new_html(), stats.normalize(raw), None, date(2026, 11, 4), [])
+        html, _ = ud.apply_historial(clean_html(), stats.normalize(raw), None, date(2026, 11, 4), [])
         races = marked(html, 'RACES')
         self.assertIn('Cursa &lt;script&gt;', races)
         self.assertNotIn('<script>', races)
@@ -85,7 +104,7 @@ class TestMemoriaDeCarreras(unittest.TestCase):
         previa = [
             raw_activity(date(2026, 11, 8), 10.1, 48, name='Cursa Bombers'),
         ]
-        html, _ = ud.apply_historial(new_html(), stats.normalize(previa), None, today, [])
+        html, _ = ud.apply_historial(clean_html(), stats.normalize(previa), None, today, [])
         html = ud.apply_race_log(html, ud.merge_races(stats.races(stats.normalize(previa)),
                                                       ud.parse_race_log(html), today), today, [])
         self.assertEqual(len(ud.parse_race_log(html)), 1)
@@ -134,7 +153,7 @@ class TestMemoriaDeCarreras(unittest.TestCase):
     def test_el_html_guarda_y_relee_la_lista(self):
         races = [{'date': date(2026, 12, 6), 'name': "Cursa d'Osona", 'km': 10.0, 'time_s': 3000}]
         notes = []
-        html = ud.apply_race_log(new_html(), races, date(2026, 12, 7), notes)
+        html = ud.apply_race_log(clean_html(), races, date(2026, 12, 7), notes)
         leidas = ud.parse_race_log(html)
         self.assertEqual(leidas, races)
         self.assertIn('carreras guardadas: 1', notes)
