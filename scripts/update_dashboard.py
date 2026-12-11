@@ -603,7 +603,10 @@ def apply_header_footer(html, acts, coros, today, notes):
         else:
             strava_txt = "actividades de los últimos 12 meses"
         if coros and coros_bits_line(coros):
-            coros_txt = f"Coros ({coros_bits_line(coros)}) hasta el {coros.get('date', '—')}"
+            # Misma fecha que usa el aviso de Recomendaciones: el último día con
+            # datos reales, no la de cabecera del JSON.
+            hasta = coros_data.last_data_date(coros) or coros.get("date")
+            coros_txt = f"Coros ({coros_bits_line(coros)}) hasta el {hasta or '—'}"
         else:
             coros_txt = "Coros (sin datos estos días)"
         f = f"Datos de Strava ({strava_txt}) y {coros_txt}, actualizado el {today.day} de {MESES_LARGO[today.month-1]} de {today.year}. "
@@ -1147,6 +1150,111 @@ def snapshot_monthly_cards(html):
     return out
 
 
+# ---------------------------------------------------------------------------
+# Carreras: detección automática y memoria entre ejecuciones
+# ---------------------------------------------------------------------------
+# El dashboard se regenera cada día desde cero con lo que devuelva Strava de los
+# últimos 365 días. Eso ya incluye cualquier cursa nueva, así que el Historial se
+# actualiza solo… salvo que Strava no la etiquete como carrera y que el nombre no
+# se reconozca, o que un día Strava devuelva menos actividades de las normales.
+# Para no perder lo ya detectado, las carreras se guardan en el propio HTML
+# (`RACE_LOG`) y en cada ejecución se fusionan con las de Strava: se añaden las
+# nuevas y se conservan las antiguas que sigan dentro de la ventana.
+
+RACE_LOG_DAYS = 400          # se conservan las carreras del último año largo
+RACE_LOG_MAX = 60            # tope de entradas guardadas
+
+
+def parse_race_log(html):
+    """[[iso, nombre, km, segundos], …] guardado en el HTML (o [])."""
+    raw = get_marked(html, marker_html=False, marker="RACE_LOG")
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw.strip() or "[]")
+    except ValueError:
+        return []
+    out = []
+    for item in data if isinstance(data, list) else []:
+        if not isinstance(item, list) or len(item) < 3:
+            continue
+        try:
+            d = date.fromisoformat(str(item[0])[:10])
+            km = float(item[2])
+        except (TypeError, ValueError):
+            continue
+        name = str(item[1] or "Carrera")
+        secs = item[3]
+        try:
+            secs = int(secs) if secs is not None else None
+        except (TypeError, ValueError):
+            secs = None
+        out.append({"date": d, "name": name, "km": km, "time_s": secs})
+    return out
+
+
+def _race_key(d, km):
+    """Clave tolerante: mismo día y distancia (±200 m) = misma carrera.
+
+    El nombre no entra en la clave a propósito: Strava lo cambia (o lo devuelve
+    en otro idioma) y serviría para duplicar la misma carrera.
+    """
+    return (d.isoformat(), round(km * 5))  # 0,2 km de margen
+
+
+def merge_races(detected, previous, today, days=RACE_LOG_DAYS):
+    """Une carreras de Strava con las guardadas, sin duplicar.
+
+    `previous` son las que ya estaban en el HTML; `detected` las de esta
+    ejecución. Las guardadas solo se usan si siguen en la ventana y no chocan
+    con una detectada (misma fecha y distancia).
+    """
+    merged, seen = [], set()
+    for r in detected:
+        key = _race_key(r["date"], r["km"])
+        if key in seen:
+            continue
+        seen.add(key)
+        merged.append(dict(r))
+    limite = today - timedelta(days=days)
+    for r in previous:
+        if r["date"] > today or r["date"] < limite:
+            continue
+        key = _race_key(r["date"], r["km"])
+        if key in seen:      # ya la tenemos desde Strava (con su nombre bueno)
+            continue
+        seen.add(key)
+        item = dict(r)
+        item.setdefault("inferred", True)
+        item["kept"] = True   # venía del HTML, no de esta descarga de Strava
+        merged.append(item)
+    merged.sort(key=lambda r: r["date"], reverse=True)
+    return merged[:RACE_LOG_MAX]
+
+
+def race_log_js(races):
+    """Lista JSON para `RACE_LOG` (compacta, sin acentos rotos)."""
+    payload = [[r["date"].isoformat(), r["name"], round(float(r["km"]), 2), r.get("time_s")]
+               for r in races]
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+
+def new_races(merged, previous, today):
+    """Carreras que no estaban guardadas antes (para destacarlas al avisar)."""
+    prev_keys = {_race_key(r["date"], r["km"]) for r in previous}
+    return [r for r in merged if _race_key(r["date"], r["km"]) not in prev_keys
+            and r["date"] <= today]
+
+
+def apply_race_log(html, races, today, notes):
+    """Guarda la lista fusionada en el HTML (marcador script `RACE_LOG`)."""
+    if not has_marker(html, "RACE_LOG", marker_html=False):
+        return html
+    html = replace_marked(html, "RACE_LOG", race_log_js(races))
+    notes.append(f"carreras guardadas: {len(races)}")
+    return html
+
+
 def apply_historial(html, acts, coros, today, notes):
     coros_weeks = stats.coros_weekly_map(coros)
     manual_cards = snapshot_weekly_cards(html)
@@ -1255,18 +1363,17 @@ def apply_historial(html, acts, coros, today, notes):
             html = set_html(html, "TREND_VERDICT", "En conjunto: " + ", ".join(sent) + ". " + conclusion, notes,
                             "historial: veredicto actualizado")
 
-    # 2) Carreras del año (Strava, workout_type = Race)
+    # 2) Carreras del año (Strava workout_type = Race + reconocidas por nombre)
+    previous_races = parse_race_log(html)
+    merged_races = merge_races(stats.races(acts), previous_races, today) if acts else previous_races
+    for r in new_races(merged_races, previous_races, today):
+        notes.append(f"carrera nueva detectada: {r['name']} ({r['date'].isoformat()}, "
+                     f"{stats.fmt_es(r['km'], 1)} km)")
     if has_marker(html, "RACES"):
-        year_races = stats.races(acts, year=today.year)
-        # Carreras no etiquetadas como Race: conservar la excepción del Tast
-        # e identificar también nombres que contengan «cursa». La inferencia
-        # no modifica Strava ni se usa para mejores marcas personales.
-        for a in acts:
-            if (a["is_run"] and not a["race"] and a["km"] > 0 and a["date"].year == today.year
-                    and a["date"] <= today and re.search(r"\btast\b|cursa", a["name"], re.I)):
-                year_races.append({"name": a["name"] + " (identificada por nombre)", "date": a["date"],
-                                   "km": a["km"], "time_s": a["moving_time"] or None})
-        year_races = [r for r in year_races if r["date"] <= today]
+        # Ventana móvil de 12 meses (no "año natural"): así una carrera de
+        # diciembre no desaparece del Historial el 1 de enero.
+        desde = today - timedelta(days=365)
+        year_races = [r for r in merged_races if desde <= r["date"] <= today]
         year_races.sort(key=lambda r: r["date"], reverse=True)
         if year_races:
             items = []
@@ -1277,9 +1384,9 @@ def apply_historial(html, acts, coros, today, notes):
                     f'<div class="rmeta">{cuando} · {stats.fmt_es(r["km"], 1)} km</div></div>'
                     f'<div class="num">{stats.fmt_time(r["time_s"])}</div></div>'
                 )
-            html = set_html(html, "RACES", "\n      ".join(items), notes, f"historial: {len(year_races)} carreras del año")
+            html = set_html(html, "RACES", "\n      ".join(items), notes, f"historial: {len(year_races)} carreras (últimos 12 meses)")
         else:
-            html = set_html(html, "RACES", "<p>Sin carreras identificadas en Strava este año. Marca la actividad como carrera o revisa su sincronización.</p>")
+            html = set_html(html, "RACES", "<p>Sin carreras identificadas en los últimos 12 meses. Marca la actividad como carrera o revisa su sincronización.</p>")
 
     # 3) Gráficos mensuales (barras + FC reposo) y tarjetas mensuales
     manual_months = snapshot_monthly_cards(html)
@@ -1326,7 +1433,7 @@ def apply_historial(html, acts, coros, today, notes):
             for m in months:
                 km = vol.get(m)
                 sess = stats.month_sessions(acts, year).get(m, {})
-                race = next((r for r in stats.races(acts, year=year) if r["date"].month == m), None)
+                race = next((r for r in merged_races if r["date"].year == year and r["date"].month == m), None)
                 coros_m = coros_rhr.get(m)
                 if km is None and not sess.get("runs") and not sess.get("walks"):
                     # Sin dato en Strava: se conserva la tarjeta manual de ese mes
@@ -1480,12 +1587,18 @@ def build_recos(acts, coros, today):
     latest = (coros or {}).get("latest") or {}
     last14 = (coros or {}).get("latest_14") or {}
     if coros:
-        try:
-            coros_day = date.fromisoformat(str(coros.get("date") or "")[:10])
-        except ValueError:
-            coros_day = None
-        if coros_day is None or (today - coros_day).days > 2 or coros_day > today:
-            items.append((True, "Datos de Coros no actualizados", "No se evalúan carga, FC ni sueño con datos antiguos o sin fecha; revisa la sincronización."))
+        # La frescura se mide por el último día CON DATOS (FC, sueño o pasos),
+        # no por `date` (que es solo la última noche de EvoLab y se queda atrás
+        # en cuanto el MCP oficial completa sueño o pasos de días posteriores).
+        coros_day = coros_data.last_data_date(coros)
+        days_old = coros_data.days_behind(coros, today)
+        if coros_day is None or coros_day > today or (days_old is not None and days_old > 2):
+            # Sin datos recientes no se evalúa nada, pero se dice qué se ha visto.
+            visto = (f" El último dato es del {stats.fmt_day(coros_day)}."
+                     if coros_day is not None and coros_day <= today else "")
+            items.append((True, "Datos de Coros no actualizados",
+                          "No se evalúan carga, FC ni sueño con datos antiguos o sin fecha; revisa la "
+                          "sincronización del reloj." + visto))
             latest, last14 = {}, {}
 
     ramp = stats.volume_ramp(acts, today, weeks=4, lookback_weeks=3) if acts else None
@@ -1602,49 +1715,77 @@ def apply_recos(html, acts, coros, today, notes):
     return html
 
 
+# Cabeceras de las tablas de plan. Bloques 2 y 3 comparten columnas a propósito
+# (y son las mismas palabras), para que se lean igual; `_filas_plan` emite
+# exactamente una celda por cada una de estas.
+CABECERAS_PLAN = ("Semanas", "Fase", "Foco (calidad)", "Tirada larga", "Total semanal")
+
+
+def _fase_corta(fase):
+    """'Maratón (pico)' → 'Pico'; '21K (descarga)' → 'Descarga'; '21K' → 'Base'."""
+    txt = (fase or "").strip()
+    if "(" in txt and txt.endswith(")"):
+        return txt[txt.index("(") + 1:-1].capitalize() or "—"
+    # Sin paréntesis solo queda "21K" (semanas normales del bloque de la Mitja).
+    if txt.upper() == "21K":
+        return "Base"
+    return txt.capitalize() or "—"
+
+
+def _celda_km(km):
+    if not km:
+        return "—"
+    return f"~{(km[0] + km[1]) / 2:.0f} km"
+
+
+def _fila_plan(n, con_fecha=True):
+    """Una fila con tantas celdas como `CABECERAS_PLAN`."""
+    week = training_plan.WEEKS[n - training_plan.FIRST_WEEK]
+    sesiones = week["sessions"]
+    lunes = training_plan.PLAN_START + timedelta(weeks=n - 1)
+    etiqueta = f"{n}"
+    if con_fecha:
+        etiqueta += f" · {lunes.day} {MESES[lunes.month - 1].lower()}"
+    return (
+        f'<tr><td>{esc(etiqueta)}</td>'
+        f'<td>{esc(_fase_corta(week["fase"]))}</td>'
+        f'<td>{esc(sesiones[2].get("summary") or "—")}</td>'
+        f'<td>{esc(sesiones[6].get("summary") or "—")}</td>'
+        f'<td class="num">{esc(_celda_km(training_plan.total_km_week(week)))}</td></tr>'
+    )
+
+
 def _filas_plan(week_nums, con_fecha=True):
     """Filas de las tablas de plan a partir del calendario detallado.
 
     Se generan desde `training_plan` para que la tabla y lo que se envía cada
     día no puedan decir cosas distintas (volumen, calidad y tirada salen del
-    mismo sitio).
+    mismo sitio). Siempre 5 celdas: las mismas columnas que `CABECERAS_PLAN`.
     """
-    filas = []
-    for n in week_nums:
-        if not training_plan.FIRST_WEEK <= n <= training_plan.PLAN_WEEKS:
-            continue
-        week = training_plan.WEEKS[n - training_plan.FIRST_WEEK]
-        sesiones = week["sessions"]
-        km = training_plan.total_km_week(week)
-        km_txt = f"~{(km[0] + km[1]) / 2:.0f} km" if km else "—"
-        lunes = training_plan.PLAN_START + timedelta(weeks=n - 1)
-        etiqueta = f"{n}"
-        if con_fecha:
-            etiqueta += f" · {lunes.day} {MESES[lunes.month - 1].lower()}"
-        fase = week["fase"]
-        if "descarga" in (fase or "").lower():
-            fase = "Descarga"
-        elif "carrera" in (fase or "").lower():
-            fase = "Carrera"
-        elif "recuperación" in (fase or "").lower():
-            fase = "Recuperación"
-        elif fase.startswith("Maratón ("):
-            fase = fase[len("Maratón ("):-1].capitalize()
-        calidad = sesiones[2].get("summary") or "—"
-        larga = sesiones[6].get("summary") or "—"
-        filas.append(f'<tr><td>{esc(etiqueta)}</td><td>{esc(fase)}</td><td>{esc(calidad)}</td>'
-                     f'<td>{esc(larga)}</td><td class="num">{esc(km_txt)}</td></tr>')
-    return "".join(filas)
+    return "".join(
+        _fila_plan(n, con_fecha=con_fecha)
+        for n in week_nums
+        if training_plan.FIRST_WEEK <= n <= training_plan.PLAN_WEEKS
+    )
+
+
+def _cabecera_plan():
+    return "<tr>" + "".join(f"<th>{esc(c)}</th>" for c in CABECERAS_PLAN) + "</tr>"
 
 
 def apply_plan_tables(html, today, notes):
-    """Regenera las filas de las tablas de los bloques 2 y 3 desde el plan."""
-    if has_marker(html, "PLAN_B2"):
-        html = set_html(html, "PLAN_B2", _filas_plan(range(14, 21)), notes,
-                        "tabla bloque 2 (semanas 14-20)")
-    if has_marker(html, "PLAN_B3"):
-        html = set_html(html, "PLAN_B3", _filas_plan(range(21, 33)), notes,
-                        "tabla bloque 3 (semanas 21-32)")
+    """Regenera cabecera y filas de las tablas de los bloques 2 y 3.
+
+    La cabecera también se genera (marcador `PLAN_B2_HEAD` / `PLAN_B3_HEAD`):
+    así no puede quedarse desfasada respecto a las filas, que es justo lo que
+    pasaba con el bloque 2 (4 columnas de cabecera y 5 celdas por fila).
+    """
+    for marker, semana, label in (("PLAN_B2", range(14, 21), "bloque 2 (semanas 14-20)"),
+                                  ("PLAN_B3", range(21, 33), "bloque 3 (semanas 21-32)")):
+        if has_marker(html, f"{marker}_HEAD"):
+            html = set_html(html, f"{marker}_HEAD", _cabecera_plan(), notes, f"cabecera {label}")
+        if has_marker(html, marker):
+            html = set_html(html, marker, _filas_plan(semana), notes, f"tabla {label}")
     return html
 
 
@@ -1803,10 +1944,21 @@ def main():
         html = safe(html, "Sueño (Hábitos)", lambda h: apply_sleep(h, coros, today, notes), notes)
         result = safe_result(html, "Historial", lambda h: apply_historial(h, acts, coros, today, notes), notes)
         html, mondays_iso = result
+        # La lista de carreras se guarda en el propio HTML: mañana se puede
+        # fusionar con lo nuevo aunque Strava falle o devuelva menos historial.
+        races_now = merge_races(stats.races(acts), parse_race_log(html), today) if acts else parse_race_log(html)
+        html = safe(html, "registro de carreras", lambda h: apply_race_log(h, races_now, today, notes), notes)
         html = safe(html, "líneas semanales", lambda h: reconcile_weekly_lines(h, mondays_iso, coros, manual_by_week, notes), notes)
         html = safe(html, "Recomendaciones", lambda h: apply_recos(h, acts, coros, today, notes), notes)
         if not strava_ok:
-            html = set_html(html, "RACES", "<p>Strava no disponible: no se pueden actualizar las carreras.</p>")
+            # Sin Strava se conserva la lista guardada; solo se avisa de que no
+            # se ha podido comprobar si hay carreras nuevas.
+            guarded = [r for r in parse_race_log(html) if r["date"] <= today]
+            if guarded:
+                notes.append(f"Strava caído: se conservan {len(guarded)} carreras guardadas")
+            else:
+                html = set_html(html, "RACES",
+                                "<p>Strava no disponible: no se pueden actualizar las carreras.</p>")
         html = safe(html, "Seguimiento", lambda h: apply_adherence(h, acts if strava_ok else None, today, notes), notes)
         if not args.only_coros:
             html = safe(html, "Revisión semanal",

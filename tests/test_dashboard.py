@@ -380,7 +380,7 @@ class TestSinDatos(unittest.TestCase):
         original = ud.apply_habitos(original, [], None, TODAY, [])
         original = ud.apply_sleep(original, None, TODAY)
         original = ud.apply_recos(original, [], None, TODAY, [])
-        original = ud.set_html(original, "RACES", "<p>Sin carreras identificadas en Strava este año. Marca la actividad como carrera o revisa su sincronización.</p>")
+        original = ud.set_html(original, "RACES", "<p>Sin carreras identificadas en los últimos 12 meses. Marca la actividad como carrera o revisa su sincronización.</p>")
         # Normalizamos los dos bloques que sí se actualizan siempre
         for marker in ("UPDATED_DATE", "FOOTER_INFO"):
             original = ud.replace_marked_html(original, marker, "X")

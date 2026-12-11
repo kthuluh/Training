@@ -224,6 +224,14 @@ medio" del Resumen general sigue siendo manual.
 `days`/`weeks` los consume `update_dashboard.py`; `latest` y las tres claves
 planas los consume `daily_brief.py` (por eso puedes seguir escribiendo el JSON
 a mano con solo `resting_hr`/`sleep_hours`/`hrv` si prefieres no usar Coros).
+
+**Qué fecha manda.** `date` es solo la última noche de EvoLab (FC/HRV), así que
+puede quedarse atrás cuando el MCP oficial añade sueño o pasos de días
+posteriores. Por eso la frescura se mide con
+`coros_data.last_data_date()`, que toma el máximo de `date`, `sleep_date`,
+`steps_date` y los `days[]` que tengan alguna métrica. De ahí salen el pie del
+dashboard («Coros … hasta el …») y el aviso «Datos de Coros no actualizados» de
+Recomendaciones, que salta solo si ese último dato tiene más de 2 días.
 Si `coros_data.json` no existe, no pasa nada: ambos scripts siguen su camino
 con Strava. **No se sube al repo** (está en `.gitignore`): son datos de salud
 efímeros que se regeneran en cada workflow.
@@ -404,7 +412,8 @@ Ahora se actualizan **todas las pestañas**, no solo la de Resumen general:
 | Hábitos | `HABIT_01_BODY`, `HABIT_02_BODY`, `HABIT_03_BODY`, `HABIT_05_BODY`, `HABIT_05B_BODY` | Strava + Coros | última sesión de fuerza, noches más cortas, salidas que se pasan del techo de Z2 y rampa de volumen |
 | Hábitos | `SLEEP_TITLE`, `SLEEP_CARDS`, `SLEEP_VERDICT`, `SLEEP_NOTES`, `SLEEP30_LABELS`, `SLEEP30_DATA`, `SLEEP30_TARGET` | Coros | bloque *Análisis del sueño* al final de la pestaña: 4 tarjetas (media, noches en objetivo, deuda y tendencia 7 vs 7), gráfico de las últimas 30 noches contra el objetivo, veredicto y notas con lo que Coros no da |
 | Historial | `TREND_VOL_CARD`, `TREND_RHR_CARD`, `TREND_SLEEP_CARD`, `TREND_VERDICT` | Strava + Coros | las 4 últimas semanas completas frente a las 4 anteriores |
-| Historial | `RACES` | Strava | carreras marcadas como Race y salidas identificadas por nombre (Tast o Cursa) |
+| Historial | `RACES` | Strava + memoria del HTML | carreras marcadas como Race y salidas identificadas por nombre (cursa, mitja, maratón, 10K, trail…), sin límite de año |
+| Historial | `RACE_LOG` | Strava + HTML | memoria de las carreras ya detectadas (JSON, no se pinta): se fusiona cada día con Strava para no perder ninguna cursa |
 | Historial | `MONTHLY_LABELS`, `MONTHLY_VOL_RUN`, `MONTHLY_VOL_WALK`, `MONTHLY_RHR`, `MONTHLY_YEAR`, `MONTHLY_VOL_YEAR`, `MONTHLY_RHR_YEAR`, `MONTHLY_RANGE_TITLE`, `MONTHLY_CARDS` | Strava + Coros | gráficos mensuales (volumen a pie apilado y FC reposo) y tarjetas de mes |
 | Historial | `WEEKLY_LABELS`, `WEEKLY_VOL_RUN`, `WEEKLY_VOL_WALK`, `WEEKLY_MONDAYS`, `WEEKLY_RHR`, `WEEKLY_SLEEP`, `WEEKLY_CARDS`, `CURRENT_WEEK`, `HIST_COVERAGE_NOTE` | Strava + Coros | 12 semanas completas + la semana en curso, con sueño y FC reposo si Coros los trae |
 | Recomendaciones | `RECOS` | Strava + Coros | la lista entera, generada por reglas y datos recientes |
@@ -627,12 +636,33 @@ incumplimiento; las alternativas no cambian el plan ni compensan sesiones
 perdidas, y las carreras mantienen prioridad. Si Strava falla o una sesión se
 hizo sin sincronizar, no se puede concluir que no se realizó.
 
-Historial muestra carreras marcadas como `Race` en Strava y, como excepción,
-actividades de carrera cuyo nombre contiene «Tast» o «Cursa» (sin distinguir
-mayúsculas), etiquetadas como inferidas por el nombre. No se inventan resultados ni se cuentan como marcas personales
-si no están marcadas como carrera. Si el Tast no aparece, revisa su nombre,
-visibilidad y sincronización en Strava. Los avisos de rampa de las pestañas
-usan las últimas cuatro semanas completas, no el máximo del trimestre.
+### Carreras: se detectan y se añaden solas
+
+El Historial no lleva una lista escrita a mano: cada ejecución del workflow
+busca carreras en las actividades de Strava (los últimos 365 días) y las añade.
+Se considera carrera:
+
+1. la actividad marcada como `Race` en Strava (`workout_type = 1`), o
+2. una salida a pie cuyo nombre parece una carrera (`RACE_WORDS` en
+   `scripts/dashboard_stats.py`: cursa, carrera, popular, mitja, maratón, 10K,
+   21K, trail, cross, ultra, Tast, Jean Bouin…), que sale marcada como
+   **inferida por el nombre**.
+
+Para que una carrera local con nombre raro no se quede fuera, añade su palabra a
+`RACE_WORDS` (o su nombre a `training_plan.RACES`, que ya alimenta el plan).
+La inferencia no modifica Strava ni cuenta para las mejores marcas personales:
+si no está marcada como carrera, no se inventan resultados.
+
+Además, las carreras detectadas se guardan en el propio HTML (marcador
+`RACE_LOG`, un `<script type="application/json">` que no se pinta) y en cada
+ejecución se fusionan con las de Strava: se añaden las nuevas y se conservan las
+antiguas hasta 400 días. Así una cursa no desaparece si un día Strava devuelve
+menos historial o falla la API. Las que venían de la memoria y no de la descarga
+del día se pintan igual; el aviso de «carrera nueva detectada» sale en el log
+del workflow.
+
+Los avisos de rampa de las pestañas usan las últimas cuatro semanas completas,
+no el máximo del trimestre.
 
 ### Menús diarios y análisis de ritmos
 
