@@ -274,7 +274,11 @@ class TestConDatos(unittest.TestCase):
     def setUpClass(cls):
         cls.acts = stats.normalize(build_activities())
         cls.coros = build_coros()
-        cls.html, cls.notes = run_all_sections(new_html(), cls.acts, cls.coros)
+        # `clean_html()`: el dashboard del repo arrastra la memoria de carreras
+        # (`RACE_LOG`) de la última ejecución real; los tests del fixture deben
+        # partir de una lista vacía para que el recuento sea el de las 4 carreras
+        # sintéticas.
+        cls.html, cls.notes = run_all_sections(clean_html(), cls.acts, cls.coros)
 
     def test_entreno(self):
         # Zonas: con FC reposo 50 la tabla tiene que ser idéntica a la manual

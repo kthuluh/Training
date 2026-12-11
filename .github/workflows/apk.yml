@@ -1,0 +1,105 @@
+name: APK Android
+
+# Compila el APK de la app de entrenamiento. No publica datos de nadie: el
+# artefacto es solo el binario, y la app guarda todo en el móvil.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "scripts/**"
+      - "dashboard/dashboard-kthuluh.html"
+      - ".github/workflows/apk.yml"
+  pull_request:
+    paths:
+      - "app/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Comprueba (sin Android) que el motor empaquetado importa y genera HTML:
+  # es el fallo más probable y se detecta en segundos.
+  motor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Preparar motor (copia scripts/, Chart.js dentro del HTML)
+        run: python app/preparar_motor.py
+      - name: Chequeo estático de Kotlin
+        run: python app/chequear_kotlin.py
+      - name: Importar el paquete empaquetado y generar un dashboard
+        run: |
+          python - <<'PY'
+          import json, os, sys
+          sys.path.insert(0, "app/android/app/src/main/python")
+          from scripts import app_engine
+          plantilla = os.path.abspath(
+              "app/android/app/src/main/assets/motor/dashboard/dashboard-kthuluh.html")
+          assert app_engine.run_request('{"action":"smoke"}').find('"ok": true') > 0
+          salida = json.loads(app_engine.run_request(json.dumps({
+              "action": "dashboard",
+              "today": "2026-12-07",
+              "activities": [],
+              "coros": None,
+              "race_log": [],
+              "config": {"objetivo": "21K", "dias": [{"dow": 0, "tipo": "facil"}],
+                         "template_path": plantilla},
+          })))
+          assert salida["ok"], salida.get("error")
+          assert "cdnjs" not in salida["html"] and "googleapis" not in salida["html"]
+          print("motor OK:", len(salida["html"]), "bytes de dashboard, sin red")
+          PY
+
+  apk:
+    runs-on: ubuntu-latest
+    needs: motor
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # Sin `gradlew` en el repo (no se puede generar aquí): la acción instala
+      # Gradle 8.9, que es la versión soportada por AGP 8.7.
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+          cache-read-only: false
+
+      - name: Preparar el motor
+        run: python app/preparar_motor.py
+
+      - name: Chequeo estático de Kotlin (sin SDK)
+        run: python app/chequear_kotlin.py
+
+      - name: Compilar APK de depuración
+        working-directory: app/android
+        run: gradle assembleDebug --stacktrace --no-daemon
+
+      - name: Comprobar el APK
+        working-directory: app/android
+        run: |
+          ls -lh app/build/outputs/apk/debug/
+          unzip -l app/build/outputs/apk/debug/app-debug.apk \
+            | grep -E "scripts/app_engine.py|assets/motor/dashboard|libpython" | head
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: entrenamiento-apk
+          path: app/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

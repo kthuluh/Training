@@ -7,7 +7,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from cryptography.fernet import Fernet, InvalidToken
+try:                                    # servidor / portátil: librería rápida (C)
+    from cryptography.fernet import Fernet, InvalidToken
+except ImportError:                     # app Android (Chaquopy): Python puro
+    from fernet import Fernet, InvalidToken
 
 PATH = '.github/coros-mcp-state.enc'
 
