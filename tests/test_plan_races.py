@@ -201,12 +201,25 @@ class CoherenciaConDashboard(unittest.TestCase):
     def test_totales_semanales_de_la_tabla(self):
         tabla = self._tabla("Bloque 3 — Preparación maratón")
         filas = re.findall(r'<td class="num">~(\d+) km</td>', tabla)
-        self.assertEqual(len(filas), 12, "una fila por semana 21-32")
+        # Hasta la última semana del plan, la de la maratón (33) incluida:
+        # acabar en la 32 dejaba la tabla una semana antes de la carrera.
+        self.assertEqual(len(filas), tp.PLAN_WEEKS - 21 + 1, "una fila por semana 21-33")
         for i, valor in enumerate(filas, start=21):
             week = tp.WEEKS[i - tp.FIRST_WEEK]
             esperado = sum(tp.total_km_week(week)) / 2
             with self.subTest(week=i):
                 self.assertAlmostEqual(float(valor), esperado, delta=1.0)
+
+    def test_la_tabla_del_bloque_3_llega_a_la_semana_de_la_maraton(self):
+        """El bloque 3 termina el 25 abr, no el 18: la 33 es la maratón."""
+        tabla = self._tabla("Bloque 3 — Preparación maratón")
+        self.assertIn(f"{tp.PLAN_WEEKS} · 19 abr", tabla)
+        self.assertIn("Maratón de Madrid", tabla)
+        lunes = {int(n) for n in re.findall(r"<td>(\d+) · \d+ \w+</td>", tabla)}
+        self.assertEqual(min(lunes), 21)
+        self.assertEqual(max(lunes), tp.PLAN_WEEKS)
+        # Y las semanas son consecutivas: ni saltos ni huecos.
+        self.assertEqual(sorted(lunes), list(range(21, tp.PLAN_WEEKS + 1)))
 
     def test_tabla_del_bloque_2(self):
         tabla = self._tabla("Bloque 2 — Preparación 21K")

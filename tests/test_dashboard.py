@@ -373,10 +373,22 @@ class TestConDatos(unittest.TestCase):
 # 3. Sin datos: nunca inventar
 # ---------------------------------------------------------------------------
 
+def clean_html():
+    """El dashboard sin la memoria de carreras que deja el bot.
+
+    `RACE_LOG` se rellena en cada ejecución real y el repo lo arrastra; si un
+    test compara dos pasadas, las carreras guardadas de una pasada aparecerían
+    en la otra. Se deja vacío para partir siempre del mismo estado.
+    """
+    import re
+    return re.sub(r"/\*AUTO:RACE_LOG\*/.*?/\*/AUTO:RACE_LOG\*/", "/*AUTO:RACE_LOG*/[]/*/AUTO:RACE_LOG*/",
+                  new_html(), count=1, flags=re.S)
+
+
 class TestSinDatos(unittest.TestCase):
     def test_sin_strava_ni_coros_solo_cambia_fecha_y_pie(self):
-        html, notes = run_all_sections(new_html(), [], None)
-        original = ud.apply_dieta(new_html(), [], None, TODAY, [])
+        html, notes = run_all_sections(clean_html(), [], None)
+        original = ud.apply_dieta(clean_html(), [], None, TODAY, [])
         original = ud.apply_habitos(original, [], None, TODAY, [])
         original = ud.apply_sleep(original, None, TODAY)
         original = ud.apply_recos(original, [], None, TODAY, [])

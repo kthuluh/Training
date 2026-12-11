@@ -345,17 +345,51 @@ def month_sessions(acts, year):
 RACE_WORDS = (
     r"tast", r"curs[ae]s?", r"carreras?", r"popular", r"mitja", r"marat[oó]n?",
     r"mitja\s+marat[oó]", r"media\s+marat[oó]", r"trail", r"cross", r"ultra",
-    r"10\s?k m?", r"21\s?k m?", r"42\s?k m?", r"media\s+marat",
+    r"10\s?k m?", r"21\s?k m?", r"42\s?k m?",
     r"jean\s+bouin",   # 10K de Barcelona; no lleva ninguna palabra genérica
 )
 RACE_NAME_RE = re.compile(r"\b(?:" + "|".join(RACE_WORDS) + r")\b", re.I)
+
+# Strava pone nombre automático a lo que no bautizas: «Carrera de mañana»,
+# «Carrera de tarde», «Carrera de noche» (y su versión en inglés). Son rodajes,
+# no carreras: si el nombre es eso y nada más, no cuenta.
+AUTO_RUN_NAMES = (
+    r"carrera\s+de\s+(?:la\s+)?(?:ma[ñn]ana|tarde|noche|mediod[íi]a)",
+    r"(?:morning|afternoon|evening|night|lunch)\s+run",
+    r"easy\s+run", r"run",
+)
+AUTO_RUN_RE = re.compile(r"^(?:" + "|".join(AUTO_RUN_NAMES) + r")$", re.I)
+
+
+# Palabras que delatan un entrenamiento, no una carrera: «10K Z2» o «Mitja de
+# Granollers simulada en rodaje» no son carreras, aunque lleven la distancia.
+TRAINING_WORDS = (
+    r"z[1-5]", r"rodaje", r"trote", r"series?", r"fartlek", r"tempo",
+    r"progresiv[oa]", r"suaves?", r"calentamiento", r"cuestas?", r"intervalos?",
+    r"rpe", r"recuperaci[oó]n", r"test", r"simulad[oa]", r"entreno",
+)
+TRAINING_RE = re.compile(r"\b(?:" + "|".join(TRAINING_WORDS) + r")\b", re.I)
+
+
+def as_race_name(name):
+    """Nombre que «suena» a carrera de verdad, o None.
+
+    Tres filtros, porque cada falso positivo es distinto:
+    `AUTO_RUN_RE` quita los nombres automáticos de Strava («Carrera de
+    mañana/tarde/noche»), `TRAINING_RE` quita los entrenamientos con nombre de
+    distancia («10K Z2») y `RACE_NAME_RE` exige una palabra de carrera.
+    """
+    name = (name or "").strip()
+    if not name or AUTO_RUN_RE.match(name) or TRAINING_RE.search(name):
+        return None
+    return name if RACE_NAME_RE.search(name) else None
 
 
 def looks_like_race(a):
     """¿La actividad parece una carrera por su nombre? (solo carreras con km)."""
     if not a.get("is_run") or a.get("km", 0) <= 0:
         return False
-    return bool(RACE_NAME_RE.search(a.get("name") or ""))
+    return as_race_name(a.get("name")) is not None
 
 
 def races(acts, year=None):

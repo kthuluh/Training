@@ -1780,8 +1780,14 @@ def apply_plan_tables(html, today, notes):
     así no puede quedarse desfasada respecto a las filas, que es justo lo que
     pasaba con el bloque 2 (4 columnas de cabecera y 5 celdas por fila).
     """
-    for marker, semana, label in (("PLAN_B2", range(14, 21), "bloque 2 (semanas 14-20)"),
-                                  ("PLAN_B3", range(21, 33), "bloque 3 (semanas 21-32)")):
+    # El bloque 3 llega hasta la última semana del plan (la de la maratón,
+    # semana 33): si el rango se queda corto, la tabla acaba antes que el plan
+    # y parece que no hay semana de carrera.
+    for marker, semana, label in (
+        ("PLAN_B2", range(14, 21), "bloque 2 (semanas 14-20)"),
+        ("PLAN_B3", range(21, training_plan.PLAN_WEEKS + 1),
+         f"bloque 3 (semanas 21-{training_plan.PLAN_WEEKS})"),
+    ):
         if has_marker(html, f"{marker}_HEAD"):
             html = set_html(html, f"{marker}_HEAD", _cabecera_plan(), notes, f"cabecera {label}")
         if has_marker(html, marker):
